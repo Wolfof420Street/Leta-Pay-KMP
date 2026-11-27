@@ -14,14 +14,11 @@ import com.letapay.backend.model.swap.SpotPrice
 import com.letapay.backend.model.swap.SwapQuote
 import com.letapay.backend.model.swap.SwapQuoteRequest
 import com.letapay.backend.model.swap.UnsignedSwapTx
-import com.letapay.backend.model.swap.UnsignedTx
-import com.letapay.backend.service.AgentKitClient
 import com.letapay.backend.service.CoinbaseService
 import com.letapay.backend.service.FirebaseTokenService
 import com.letapay.backend.service.HealthService
 import com.letapay.backend.service.HealthSnapshot
 import com.letapay.backend.service.PricingService
-import com.letapay.backend.service.StaticAgentKitFallbackClient
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.testing.ApplicationTestBuilder
 import kotlinx.coroutines.CoroutineScope
@@ -64,41 +61,16 @@ fun backendTestOverrides(
                 "firebase-token-$sessionId"
         }
     }
-    single<AgentKitClient> { StaticAgentKitFallbackClient() }
     single<CoinbaseService> {
         object : CoinbaseService {
             override suspend fun getSpotPrice(fromAsset: String, toAsset: String, chain: Long): SpotPrice =
                 SpotPrice(fromAsset = fromAsset, toAsset = toAsset, chain = chain, price = "2500.00")
 
             override suspend fun getSwapQuote(request: SwapQuoteRequest): SwapQuote =
-                SwapQuote(
-                    quoteId = "quote-${request.chain}",
-                    fromAsset = request.fromAsset,
-                    toAsset = request.toAsset,
-                    fromAmount = request.amount,
-                    toAmount = request.amount,
-                    rate = "1.0",
-                    priceImpactBps = minOf(request.slippageBps, 25),
-                    estimatedFeeUsd = "0.25",
-                    expiresAt = System.currentTimeMillis() + 60_000L,
-                    calldata = "0xswapdeadbeef",
-                    chainId = request.chain,
-                    slippageBps = request.slippageBps,
-                )
+                error("Swap quote provider is unavailable in tests.")
 
             override suspend fun getSwapUnsignedTx(quoteId: String): UnsignedSwapTx =
-                UnsignedSwapTx(
-                    unsignedTx = UnsignedTx(
-                        to = "0x1111111254EEB25477B68fb85Ed929f73A960582",
-                        data = "0xfeedface",
-                        value = "0x0",
-                        gasLimit = "0x493e0",
-                        maxFeePerGas = "0x0",
-                        maxPriorityFeePerGas = "0x0",
-                        chainId = 1L,
-                    ),
-                    expiresAt = System.currentTimeMillis() + 60_000L,
-                )
+                error("Swap construction provider is unavailable in tests.")
 
             override suspend fun getTxStatus(txHash: String, chain: Long) =
                 com.letapay.backend.service.TxStatus(
@@ -107,7 +79,8 @@ fun backendTestOverrides(
                     networkName = when (chain) {
                         137L -> "Polygon"
                         8453L -> "Base"
-                        else -> "Ethereum"
+                        1L -> "Ethereum"
+                        else -> "Unknown"
                     },
                 )
         }

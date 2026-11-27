@@ -9,6 +9,7 @@
  */
 package com.letapay.backend
 
+import com.letapay.backend.error.CoinbaseApiError
 import com.letapay.backend.service.CircuitBreaker
 import com.letapay.backend.service.CircuitBreaker.State
 import com.letapay.backend.service.DefaultAiCommandService
@@ -18,13 +19,19 @@ import com.letapay.backend.service.HealthSnapshot
 import com.letapay.backend.service.InMemoryKeyValueCache
 import com.letapay.backend.service.ParseResultCache
 import com.letapay.backend.service.PriceCache
+import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.test.runTest
 import java.io.File
+import java.net.InetSocketAddress
+import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -33,33 +40,82 @@ import org.koin.dsl.module as koinModule
 
 class Phase8Test {
     @Test
-    fun `price cache returns cached value on second call`() = runTest {
-        val service = DefaultCoinbaseService(
-            HttpClient(CIO),
-            PriceCache(InMemoryKeyValueCache()),
-            CircuitBreaker("coinbase"),
-        )
+    fun `price cache does not return cached value under cache policy C-A`() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newSingleThreadExecutor()
+        server.executor = executor
+        server.createContext("/v2/prices/ETH-USD/spot") { exchange ->
+            val payload = """{"data":{"amount":"2500.00"}}""".toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+        server.start()
 
-        service.getSpotPrice("ETH", "USD", 1)
-        service.getSpotPrice("ETH", "USD", 1)
+        try {
+            val httpClient = HttpClient(CIO) {
+                install(HttpTimeout)
+                install(ContentNegotiation) { json() }
+            }
+            httpClient.use { client ->
+                val service = DefaultCoinbaseService(
+                    httpClient = client,
+                    circuitBreaker = CircuitBreaker("coinbase"),
+                    priceCache = PriceCache(InMemoryKeyValueCache()),
+                    baseUrl = "http://127.0.0.1:${server.address.port}",
+                )
 
-        assertEquals(1, service.spotPriceFetchCount)
+                service.getSpotPrice("ETH", "USD", 1)
+                service.getSpotPrice("ETH", "USD", 1)
+
+                // Under policy C-A, every request queries the provider; cache hits do not satisfy the endpoint.
+                assertEquals(2, service.spotPriceFetchCount)
+            }
+        } finally {
+            server.stop(0)
+            executor.shutdownNow()
+        }
     }
 
     @Test
-    fun `price cache returns stale value when coinbase throws`() = runTest {
-        val service = DefaultCoinbaseService(
-            HttpClient(CIO),
-            PriceCache(InMemoryKeyValueCache()),
-            CircuitBreaker("coinbase"),
-        )
+    fun `provider failure does not return stale value under cache policy C-A`() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val executor = Executors.newSingleThreadExecutor()
+        server.executor = executor
+        server.createContext("/v2/prices/ETH-USD/spot") { exchange ->
+            val payload = """{"data":{"amount":"2500.00"}}""".toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+        server.start()
 
-        val fresh = service.getSpotPrice("ETH", "USD", 1)
-        service.failSpotPrice = true
-        val stale = service.getSpotPrice("ETH", "USD", 1)
+        try {
+            val httpClient = HttpClient(CIO) {
+                install(HttpTimeout)
+                install(ContentNegotiation) { json() }
+            }
+            httpClient.use { client ->
+                val service = DefaultCoinbaseService(
+                    httpClient = client,
+                    circuitBreaker = CircuitBreaker("coinbase"),
+                    priceCache = PriceCache(InMemoryKeyValueCache()),
+                    baseUrl = "http://127.0.0.1:${server.address.port}",
+                )
 
-        assertEquals(fresh.price, stale.price)
-        assertEquals(1, service.spotPriceFetchCount)
+                val fresh = service.getSpotPrice("ETH", "USD", 1)
+                assertEquals("2500.00", fresh.price)
+
+                service.failSpotPrice = true
+                // Under policy C-A, provider failure throws rather than returning stale cached quote.
+                assertFailsWith<CoinbaseApiError> {
+                    service.getSpotPrice("ETH", "USD", 1)
+                }
+            }
+        } finally {
+            server.stop(0)
+            executor.shutdownNow()
+        }
     }
 
     @Test
