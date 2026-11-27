@@ -10,19 +10,8 @@ const ParamsSchema = z.object({
 
 router.get("/:address/:network", async (req, res, next) => {
   try {
-    const params = ParamsSchema.parse(req.params);
-    res.json({
-      success: true,
-      address: params.address,
-      networkId: params.network,
-      balances: [
-        {
-          asset: "ETH",
-          amount: "0.0",
-          usdValue: "0.0",
-        },
-      ],
-    });
+    ParamsSchema.parse(req.params);
+    res.status(503).json({ error: "BALANCE_UNAVAILABLE" });
   } catch (err) {
     next(err);
   }
