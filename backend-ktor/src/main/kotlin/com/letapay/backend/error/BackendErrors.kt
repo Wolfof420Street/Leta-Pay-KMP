@@ -49,6 +49,16 @@ class KillSwitchActiveError :
         "Value-moving operations are temporarily suspended.",
     )
 
+class TransactionExecutionUnavailableError :
+    BackendException(
+        "TRANSACTION_EXECUTION_UNAVAILABLE",
+        HttpStatusCode.ServiceUnavailable,
+        "Transaction execution is unavailable until user-side authorization and verified broadcast are supported.",
+    )
+
+class UnsupportedChainError :
+    BackendException("UNSUPPORTED_CHAIN", HttpStatusCode.ServiceUnavailable, "This chain and operation are not enabled.")
+
 class MissingIdempotencyKeyError :
     BackendException("MISSING_IDEMPOTENCY_KEY", HttpStatusCode.BadRequest, "Idempotency-Key header is required.")
 
@@ -129,4 +139,11 @@ class TransactionValueExceededError(maxTransactionValueEth: String) :
         "MAX_TRANSACTION_VALUE_EXCEEDED",
         HttpStatusCode.BadRequest,
         "Transaction amount exceeds MAX_TRANSACTION_VALUE_ETH ($maxTransactionValueEth).",
+    )
+
+class TransactionConstructionUnavailableException :
+    BackendException(
+        "TRANSACTION_CONSTRUCTION_UNAVAILABLE",
+        HttpStatusCode.ServiceUnavailable,
+        "Transaction construction is unavailable until a verified wallet-less provider is approved.",
     )

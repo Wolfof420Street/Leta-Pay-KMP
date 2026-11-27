@@ -24,7 +24,7 @@ interface TransactionCommandService {
 
 class DefaultTransactionCommandService(
     private val screeningService: ScreeningService,
-    private val agentKitClient: AgentKitClient,
+    private val transactionConstructionProvider: TransactionConstructionProvider,
     private val appConfig: AppConfig,
 ) : TransactionCommandService {
     override suspend fun build(
@@ -36,7 +36,7 @@ class DefaultTransactionCommandService(
             throw AddressRejectedError()
         }
         request.amount?.let { enforceTransactionLimit(it, appConfig) }
-        val unsignedTx = agentKitClient.buildTransfer(
+        val unsignedTx = transactionConstructionProvider.buildTransfer(
             fromAddress = walletAddress,
             toAddress = request.to,
             asset = request.asset ?: "ETH",

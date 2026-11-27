@@ -13,6 +13,7 @@ import com.letapay.backend.config.AppConfig
 import com.letapay.backend.routes.configureAiRoutes
 import com.letapay.backend.routes.configureAuthRoutes
 import com.letapay.backend.routes.configureContactRoutes
+import com.letapay.backend.routes.configureCapabilityRoutes
 import com.letapay.backend.routes.configureDeviceTokenRoutes
 import com.letapay.backend.routes.configureHealthRoutes
 import com.letapay.backend.routes.configurePriceRoutes
@@ -66,6 +67,7 @@ fun Application.configureRouting() {
         configureAiRoutes()
         configurePriceRoutes()
         configureContactRoutes()
+        configureCapabilityRoutes()
         configureTransactionRoutes()
         configureSwapRoutes()
         configureYieldRoutes()

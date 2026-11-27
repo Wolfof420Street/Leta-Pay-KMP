@@ -27,6 +27,10 @@ class ConfirmationWatcher(
                 pending.forEach { row ->
                     launch {
                         try {
+                            if (row.txHash.isLegacySyntheticTransactionHash()) {
+                                pendingNotificationService.updateStatus(row.id, "UNVERIFIED")
+                                return@launch
+                            }
                             val status = coinbaseService.getTxStatus(row.txHash, row.chain)
                             when {
                                 status.confirmed -> markConfirmedAndNotify(row, status)
