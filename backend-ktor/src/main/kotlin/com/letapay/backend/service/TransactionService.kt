@@ -17,21 +17,10 @@ import com.letapay.backend.model.transaction.TransactionStatusResponse
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
-import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
-import java.util.UUID
 
 interface TransactionService {
-    suspend fun recordSubmitted(
-        walletAddress: String,
-        toAddress: String,
-        signedTx: String,
-        asset: String = "ETH",
-        amount: String = "0",
-        chainId: Long = 1L,
-    ): TransactionStatusResponse
-
     suspend fun history(
         walletAddress: String,
         request: PaginatedRequest = PaginatedRequest(),
@@ -41,33 +30,6 @@ interface TransactionService {
 }
 
 class DatabaseTransactionService : TransactionService {
-    override suspend fun recordSubmitted(
-        walletAddress: String,
-        toAddress: String,
-        signedTx: String,
-        asset: String,
-        amount: String,
-        chainId: Long,
-    ): TransactionStatusResponse {
-        val txHash = "0x${UUID.randomUUID().toString().replace("-", "").padEnd(64, '0').take(64)}"
-        val createdAt = System.currentTimeMillis()
-        newSuspendedTransaction(Dispatchers.IO) {
-            Transactions.insert {
-                it[Transactions.txHash] = txHash
-                it[Transactions.walletAddress] = walletAddress
-                it[Transactions.toAddress] = toAddress
-                it[Transactions.status] = "submitted"
-                it[Transactions.signedTx] = signedTx
-                it[Transactions.notificationType] = "TX_CONFIRMED"
-                it[Transactions.asset] = asset
-                it[Transactions.amount] = amount
-                it[Transactions.chainId] = chainId
-                it[Transactions.createdAt] = createdAt
-            }
-        }
-        return TransactionStatusResponse(txHash = txHash, status = "submitted")
-    }
-
     override suspend fun history(
         walletAddress: String,
         request: PaginatedRequest,
@@ -85,7 +47,11 @@ class DatabaseTransactionService : TransactionService {
                         txHash = row[Transactions.txHash],
                         walletAddress = row[Transactions.walletAddress],
                         toAddress = row[Transactions.toAddress],
-                        status = row[Transactions.status],
+                        status = if (row[Transactions.txHash].isLegacySyntheticTransactionHash()) {
+                            "legacy_unverified"
+                        } else {
+                            row[Transactions.status]
+                        },
                         createdAt = row[Transactions.createdAt],
                     )
                 }
@@ -107,9 +73,19 @@ class DatabaseTransactionService : TransactionService {
                 }
                 .singleOrNull()
 
+            val storedStatus = row?.get(Transactions.status)
             TransactionStatusResponse(
                 txHash = txHash,
-                status = row?.get(Transactions.status) ?: "unknown",
+                status = if (row != null && txHash.isLegacySyntheticTransactionHash()) {
+                    "legacy_unverified"
+                } else {
+                    storedStatus ?: "unknown"
+                },
             )
         }
 }
+
+internal fun String.isLegacySyntheticTransactionHash(): Boolean =
+    LEGACY_SYNTHETIC_TRANSACTION_HASH.matches(this)
+
+private val LEGACY_SYNTHETIC_TRANSACTION_HASH = Regex("^0x[0-9a-fA-F]{32}0{32}$")

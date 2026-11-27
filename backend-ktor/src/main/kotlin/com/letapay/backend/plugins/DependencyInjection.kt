@@ -15,11 +15,11 @@ import com.letapay.app.core.domain.KeyValueCache
 import com.letapay.app.core.domain.RateLimiter
 import com.letapay.backend.config.AppConfig
 import com.letapay.backend.config.RuntimeState
+import com.letapay.backend.blockchain.SupportedChainRegistry
 import com.letapay.backend.db.DatabaseFactory
 import com.letapay.backend.security.DevJwtKeyProvider
 import com.letapay.backend.security.JwtTokenService
 import com.letapay.backend.security.RsaJwtKeyProvider
-import com.letapay.backend.service.AgentKitClient
 import com.letapay.backend.service.AuthService
 import com.letapay.backend.service.CircuitBreaker
 import com.letapay.backend.service.CoinbaseScreeningService
@@ -46,8 +46,8 @@ import com.letapay.backend.service.HealthService
 import com.letapay.backend.service.IdempotencyService
 import com.letapay.backend.service.InMemoryRateLimiter
 import com.letapay.backend.service.ParseResultCache
-import com.letapay.backend.service.PendingNotificationService
 import com.letapay.backend.service.PriceCache
+import com.letapay.backend.service.PendingNotificationService
 import com.letapay.backend.service.PricingService
 import com.letapay.backend.service.PushMessagingClient
 import com.letapay.backend.service.PushNotificationService
@@ -56,7 +56,8 @@ import com.letapay.backend.service.RedisClient
 import com.letapay.backend.service.RedisKeyValueCache
 import com.letapay.backend.service.RedisRateLimiter
 import com.letapay.backend.service.ScreeningService
-import com.letapay.backend.service.SidecarAgentKitClient
+import com.letapay.backend.service.TransactionConstructionProvider
+import com.letapay.backend.service.UnavailableTransactionConstructionProvider
 import com.letapay.backend.service.SwapQuoteCacheService
 import com.letapay.backend.service.TransactionCommandService
 import com.letapay.backend.service.TransactionService
@@ -64,6 +65,7 @@ import com.letapay.backend.service.YieldService
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpRequestRetry
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logging
@@ -87,6 +89,7 @@ fun Application.configureDependencyInjection(vararg overrides: Module) {
     val appModules = mutableListOf(
         module {
             single { AppConfig.from(environment.config) }
+            single { SupportedChainRegistry() }
             single<DataSource> { DatabaseFactory.init(environment.config) }
             single {
                 val cfg = get<AppConfig>()
@@ -101,9 +104,6 @@ fun Application.configureDependencyInjection(vararg overrides: Module) {
                 }
             }
 
-            single<KeyValueCache<String>>(named("priceCache")) {
-                RedisKeyValueCache(get(), get(), String.serializer(), "price_cache")
-            }
             single<KeyValueCache<com.letapay.backend.model.ai.ParseResult>>(named("parseResultCache")) {
                 RedisKeyValueCache(
                     get(),
@@ -119,6 +119,10 @@ fun Application.configureDependencyInjection(vararg overrides: Module) {
                     com.letapay.backend.model.swap.SwapQuote.serializer(),
                     "swap_quote_cache",
                 )
+            }
+
+            single<KeyValueCache<String>>(named("priceCache")) {
+                RedisKeyValueCache(get(), get(), String.serializer(), "price_cache")
             }
 
             single { PriceCache(get(named("priceCache"))) }
@@ -164,6 +168,8 @@ fun Application.configureDependencyInjection(vararg overrides: Module) {
             }
             single {
                 HttpClient(CIO) {
+                    // The plugin has no defaults here; operation-specific requests opt in to timeouts.
+                    install(HttpTimeout)
                     install(ContentNegotiation) {
                         json(get())
                     }
@@ -204,17 +210,13 @@ fun Application.configureDependencyInjection(vararg overrides: Module) {
             single<TransactionCommandService> {
                 com.letapay.backend.service.DefaultTransactionCommandService(get(), get(), get())
             }
-            single<AgentKitClient> {
-                val config = get<AppConfig>()
-                SidecarAgentKitClient(
-                    httpClient = get(),
-                    sidecarUrl = config.agentKitSidecarUrl,
-                    sidecarSecret = config.sidecarSecret,
-                    circuitBreaker = get(named("coinbaseCircuitBreaker")),
-                )
-            }
+            single<TransactionConstructionProvider> { UnavailableTransactionConstructionProvider() }
             single<CoinbaseService> {
-                DefaultCoinbaseService(get(), get(), get(named("coinbaseCircuitBreaker")))
+                DefaultCoinbaseService(
+                    httpClient = get(),
+                    circuitBreaker = get(named("coinbaseCircuitBreaker")),
+                    priceCache = get(),
+                )
             }
             single<com.letapay.backend.service.SwapService> { com.letapay.backend.service.DefaultSwapService() }
             single<DeviceTokenService> { DatabaseDeviceTokenService() }

@@ -145,7 +145,9 @@ class DefaultAuthService(
             val familyRows = Sessions.selectAll().where { Sessions.familyId eq familyId }.toList()
             if (familyRows.any { it[Sessions.revokedAt] != null }) {
                 revokeFamily(familyId, now)
-                throw TokenFamilyRevokedError()
+                // Return normally so the family revocation commits before the
+                // public error is raised outside the database transaction.
+                return@db null
             }
 
             if (session[Sessions.expiresAt] <= now) {
@@ -185,7 +187,7 @@ class DefaultAuthService(
                 refreshToken = refreshToken,
                 expiresAt = sessionExpiresAt.toEpochMilli(),
             )
-        }
+        } ?: throw TokenFamilyRevokedError()
 
         val firebaseToken = mintFirebaseToken(
             walletAddress = provisionalTokens.walletAddress,
@@ -271,23 +273,27 @@ class DefaultAuthService(
             return false
         }
 
-        val bytes = hex.chunked(2).map { it.toInt(16).toByte() }
-        val prefixed = "\u0019Ethereum Signed Message:\n${message.length}$message"
-        val msgHash = Hash.sha3(prefixed.toByteArray(StandardCharsets.UTF_8))
-        val signatureData = Sign.SignatureData(
-            bytes[64],
-            bytes.subList(0, 32).toByteArray(),
-            bytes.subList(32, 64).toByteArray(),
-        )
-        val recoveredKey = Sign.signedMessageHashToKey(msgHash, signatureData)
-        val recoveredAddress = Keys.toChecksumAddress(Keys.getAddress(recoveredKey))
+        return try {
+            val bytes = hex.chunked(2).map { it.toInt(16).toByte() }
+            val prefixed = "\u0019Ethereum Signed Message:\n${message.length}$message"
+            val msgHash = Hash.sha3(prefixed.toByteArray(StandardCharsets.UTF_8))
+            val signatureData = Sign.SignatureData(
+                bytes[64],
+                bytes.subList(0, 32).toByteArray(),
+                bytes.subList(32, 64).toByteArray(),
+            )
+            val recoveredKey = Sign.signedMessageHashToKey(msgHash, signatureData)
+            val recoveredAddress = Keys.toChecksumAddress(Keys.getAddress(recoveredKey))
 
-        return recoveredAddress.equals(
-            // Fix: compare normalized checksum forms directly; lowercasing the
-            // input first can hide mixed-case validation issues.
-            Keys.toChecksumAddress(walletAddress),
-            ignoreCase = true,
-        )
+            recoveredAddress.equals(
+                // Compare normalized checksum forms directly; lowercasing the
+                // input first can hide mixed-case validation issues.
+                Keys.toChecksumAddress(walletAddress),
+                ignoreCase = true,
+            )
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun parseRefreshToken(token: String): Pair<String, String> {
