@@ -1,6 +1,5 @@
 import "dotenv/config";
 import express from "express";
-import { buildAgentKit } from "./agentkit";
 import { errorHandler } from "./middleware/errorHandler";
 import { internalOnly } from "./middleware/internalOnly";
 import { logger } from "./logger";
@@ -33,20 +32,18 @@ app.get("/health", async (_req, res) => {
   const checks = {
     internalAuth: Boolean(process.env.SIDECAR_INTERNAL_TOKEN || process.env.SIDECAR_SECRET),
     maxTransactionValueEth: false,
-    agentKit: false,
+    transactionConstructionAvailable: false,
     process: sidecarHealthy,
   };
 
   try {
     readMaxTransactionValue();
     checks.maxTransactionValueEth = true;
-    await buildAgentKit("0x0000000000000000000000000000000000000001");
-    checks.agentKit = true;
   } catch {
-    checks.agentKit = false;
+    checks.maxTransactionValueEth = false;
   }
 
-  const ok = checks.internalAuth && checks.maxTransactionValueEth && checks.agentKit && checks.process;
+  const ok = checks.internalAuth && checks.maxTransactionValueEth && checks.transactionConstructionAvailable && checks.process;
   res.status(ok ? 200 : 503).json({
     status: ok ? "ok" : "degraded",
     checks,
