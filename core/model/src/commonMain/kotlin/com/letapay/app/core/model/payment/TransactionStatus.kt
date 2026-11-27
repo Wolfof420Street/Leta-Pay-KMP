@@ -22,4 +22,5 @@ enum class TransactionStatus {
     Confirmed,
     Failed,
     Cancelled,
+    Unknown,
 }
