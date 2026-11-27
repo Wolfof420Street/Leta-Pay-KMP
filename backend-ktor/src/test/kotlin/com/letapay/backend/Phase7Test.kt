@@ -9,7 +9,6 @@
  */
 package com.letapay.backend
 
-import com.letapay.backend.service.AgentKitClient
 import com.letapay.backend.service.DeviceTokenRecord
 import com.letapay.backend.service.DeviceTokenService
 import com.letapay.backend.service.HealthService
@@ -29,7 +28,6 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.koin.ktor.ext.get
@@ -154,44 +152,8 @@ class Phase7Test {
     }
 
     @Test
-    fun `timeout on coinbase quote returns 504 upstream timeout`() = testApplication {
-        application {
-            configureApp(
-                backendTestOverrides(),
-                koinModule {
-                    single<AgentKitClient> {
-                        object : AgentKitClient {
-                            override suspend fun buildTransfer(
-                                fromAddress: String,
-                                toAddress: String,
-                                asset: String,
-                                amount: String,
-                                chainId: Long,
-                            ) = error("unused")
-
-                            override suspend fun getSwapQuote(
-                                fromAddress: String,
-                                request: com.letapay.backend.model.swap.SwapQuoteRequest,
-                            ): Result<com.letapay.backend.model.swap.SwapQuote> = runCatching {
-                                delay(9_000L)
-                                error("timeout")
-                            }
-
-                            override suspend fun buildSwap(
-                                fromAddress: String,
-                                quote: com.letapay.backend.model.swap.SwapQuote,
-                            ) = error("unused")
-
-                            override suspend fun buildStake(
-                                fromAddress: String,
-                                request: com.letapay.backend.model.yield.StakeRequest,
-                                chainId: Long,
-                            ) = error("unused")
-                        }
-                    }
-                },
-            )
-        }
+    fun `swap quote does not resolve a construction provider for an unapproved chain`() = testApplication {
+        application { configureApp(backendTestOverrides()) }
 
         val response = client.post("/swap/quote") {
             header(HttpHeaders.Authorization, "Bearer ${testJwt()}")
@@ -199,8 +161,8 @@ class Phase7Test {
             setBody("""{"fromAsset":"ETH","toAsset":"USDC","amount":"0.1","chain":1,"slippageBps":50}""")
         }
 
-        assertEquals(HttpStatusCode.GatewayTimeout, response.status)
-        assertTrue(response.bodyAsText().contains("UPSTREAM_TIMEOUT"))
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+        assertTrue(response.bodyAsText().contains("UNSUPPORTED_CHAIN"))
     }
 
     @Test
