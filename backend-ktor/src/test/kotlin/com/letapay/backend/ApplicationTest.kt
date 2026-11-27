@@ -96,7 +96,7 @@ class ApplicationTest {
     }
 
     @Test
-    fun `transactions send without idempotency key returns 400`() = testBackendApplication {
+    fun `transactions send is unavailable without a verified signed transaction pipeline`() = testBackendApplication {
         application {
             configureApp(backendTestOverrides())
         }
@@ -107,8 +107,8 @@ class ApplicationTest {
             setBody("""{"signedTx":"0xdeadbeef"}""")
         }
 
-        assertEquals(HttpStatusCode.BadRequest, response.status)
-        assertTrue(response.bodyAsText().contains("MISSING_IDEMPOTENCY_KEY"))
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+        assertTrue(response.bodyAsText().contains("TRANSACTION_EXECUTION_UNAVAILABLE"))
     }
 
     @Test

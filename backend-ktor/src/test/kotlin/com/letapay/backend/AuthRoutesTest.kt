@@ -73,6 +73,29 @@ class AuthRoutesTest {
     }
 
     @Test
+    fun `POST auth verify-signature rejects malformed hexadecimal signature`() = testApplication {
+        application { configureApp(backendTestOverrides()) }
+        val walletAddress = TEST_CREDENTIALS.address
+        val nonceBody = client.post("/auth/request-nonce") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"walletAddress":"$walletAddress"}""")
+        }.bodyAsText()
+        val nonce = Regex(""""nonce":"([^"]+)"""").find(nonceBody)?.groupValues?.get(1)
+            ?: error("Nonce missing from response")
+        val message = buildSiweMessage(walletAddress, nonce)
+        val malformedSignature = "0x${"z".repeat(130)}"
+        val response = client.post("/auth/verify-signature") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                """{"walletAddress":"$walletAddress","message":${message.asJsonString()},"signature":"$malformedSignature"}""",
+            )
+        }
+
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+        assertTrue(response.bodyAsText().contains("INVALID_WALLET_SIGNATURE"))
+    }
+
+    @Test
     fun `POST auth refresh-token with invalid token returns INVALID_REFRESH_TOKEN`() = testApplication {
         application { configureApp(backendTestOverrides()) }
 
@@ -83,6 +106,61 @@ class AuthRoutesTest {
 
         assertEquals(HttpStatusCode.Unauthorized, response.status)
         assertTrue(response.bodyAsText().contains("INVALID_REFRESH_TOKEN"))
+    }
+
+    @Test
+    fun `reuse of rotated refresh token revokes the active token family`() = testApplication {
+        application { configureApp(backendTestOverrides()) }
+        val walletAddress = TEST_CREDENTIALS.address
+        val nonceBody = client.post("/auth/request-nonce") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"walletAddress":"$walletAddress"}""")
+        }.bodyAsText()
+        val nonce = Regex(""""nonce":"([^"]+)"""").find(nonceBody)?.groupValues?.get(1)
+            ?: error("Nonce missing from response")
+        val message = buildSiweMessage(walletAddress, nonce)
+        val verifyBody = """
+            {"walletAddress":"$walletAddress","message":${message.asJsonString()},"signature":"${sign(message)}"}
+        """.trimIndent()
+        val initial = client.post("/auth/verify-signature") {
+            contentType(ContentType.Application.Json)
+            setBody(verifyBody)
+        }
+        assertEquals(HttpStatusCode.OK, initial.status)
+        val originalRefreshToken = Regex(""""refreshToken":"([^"]+)"""")
+            .find(initial.bodyAsText())?.groupValues?.get(1)
+            ?: error("Refresh token missing")
+
+        val rotation = client.post("/auth/refresh-token") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"refreshToken":"$originalRefreshToken"}""")
+        }
+        assertEquals(HttpStatusCode.OK, rotation.status)
+        val rotatedTokens = rotation.bodyAsText()
+        val rotatedRefreshToken = Regex(""""refreshToken":"([^"]+)"""")
+            .find(rotatedTokens)?.groupValues?.get(1)
+            ?: error("Rotated refresh token missing")
+        val rotatedSessionToken = Regex(""""sessionToken":"([^"]+)"""")
+            .find(rotatedTokens)?.groupValues?.get(1)
+            ?: error("Rotated session token missing")
+
+        val reuse = client.post("/auth/refresh-token") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"refreshToken":"$originalRefreshToken"}""")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, reuse.status)
+        assertTrue(reuse.bodyAsText().contains("TOKEN_FAMILY_REVOKED"))
+
+        val revokedSession = client.post("/auth/firebase-token") {
+            header(HttpHeaders.Authorization, "Bearer $rotatedSessionToken")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, revokedSession.status)
+
+        val revokedRefresh = client.post("/auth/refresh-token") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"refreshToken":"$rotatedRefreshToken"}""")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, revokedRefresh.status)
     }
 
     @Test
