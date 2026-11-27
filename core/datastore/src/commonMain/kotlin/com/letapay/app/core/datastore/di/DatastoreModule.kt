@@ -11,7 +11,8 @@ package com.letapay.app.core.datastore.di
 
 import com.letapay.app.core.datastore.UserPreferencesRepository
 import com.letapay.app.core.datastore.UserPreferencesRepositoryImpl
-import com.letapay.app.core.datastore.security.SecureStorage
+import com.letapay.app.core.datastore.security.SessionSecretStorage
+import com.letapay.app.core.datastore.security.createSessionSecretStorage
 import com.russhwolf.settings.Settings
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.bind
@@ -22,7 +23,7 @@ val DatastoreModule = module {
     includes(CommonModule)
 
     single<Settings> { Settings() }
-    single { SecureStorage }
+    single<SessionSecretStorage> { createSessionSecretStorage() }
 
     singleOf(::UserPreferencesRepositoryImpl) bind UserPreferencesRepository::class
 }
