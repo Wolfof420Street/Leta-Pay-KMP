@@ -9,13 +9,8 @@ const ScreenSchema = z.object({
 
 router.post("/screen", async (req, res, next) => {
   try {
-    const body = ScreenSchema.parse(req.body);
-    res.json({
-      success: true,
-      address: body.address,
-      accepted: true,
-      reasons: [],
-    });
+    ScreenSchema.parse(req.body);
+    res.status(503).json({ error: "ADDRESS_SCREENING_UNAVAILABLE" });
   } catch (err) {
     next(err);
   }

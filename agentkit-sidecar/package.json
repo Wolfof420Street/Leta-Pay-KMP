@@ -5,6 +5,7 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/routes/constructionBoundary.test.js",
     "dev": "ts-node src/index.ts",
     "start": "node dist/index.js"
   },
