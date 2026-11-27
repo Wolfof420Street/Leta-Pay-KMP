@@ -133,7 +133,7 @@ private fun AuthTokensResponse.toModel(walletAddress: WalletAddress): WalletSess
     sessionToken = sessionToken,
     refreshToken = refreshToken,
     firebaseToken = firebaseToken,
-    createdAtEpochMillis = expiresAtEpochMillis,
+    expiresAtEpochMillis = expiresAtEpochMillis,
 )
 
 private fun buildSignInMessage(

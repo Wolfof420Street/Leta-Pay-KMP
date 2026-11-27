@@ -26,9 +26,10 @@ import io.ktor.client.request.setBody
 class TransactionApi(
     private val client: HttpClient,
 ) {
-    suspend fun buildTransaction(sessionToken: String, request: BuildRequest): BuildResponse {
+    suspend fun buildTransaction(sessionToken: String, request: BuildRequest, chainId: Long): BuildResponse {
         return client.post("/transactions/build") {
             bearerAuth(sessionToken)
+            header("X-Chain-Id", chainId.toString())
             setBody(request)
         }.bodyOrThrow()
     }
