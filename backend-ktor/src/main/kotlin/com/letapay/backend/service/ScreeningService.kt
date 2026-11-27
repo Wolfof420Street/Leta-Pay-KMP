@@ -18,6 +18,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -29,30 +30,40 @@ class CoinbaseScreeningService(
     private val httpClient: HttpClient,
     private val circuitBreaker: CircuitBreaker,
     private val baseUrl: String = "https://api.coinbase.com",
+    private val riskKey: String = System.getenv("COINBASE_RISK_KEY").orEmpty(),
 ) : ScreeningService {
-    private val riskKey: String = System.getenv("COINBASE_RISK_KEY").orEmpty()
-
     override suspend fun check(address: String): Boolean {
         if (riskKey.isBlank()) {
-            return true
+            throw CoinbaseApiError(message = "Risk screening is unavailable.")
         }
-        val response = runCatching {
+
+        val response = try {
             circuitBreaker.execute {
-                httpClient.post("$baseUrl/api/v1/risk/address") {
+                val httpResponse = httpClient.post("$baseUrl/api/v1/risk/address") {
                     header("Authorization", "Bearer $riskKey")
                     contentType(ContentType.Application.Json)
                     setBody(CoinbaseRiskRequest(address = address))
-                }.body<CoinbaseRiskResponse>()
+                }
+                if (httpResponse.status.value !in 200..299) {
+                    throw IllegalStateException("Risk screening provider returned an unsuccessful status.")
+                }
+                httpResponse.body<CoinbaseRiskResponse>()
             }
-        }.getOrElse {
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
             throw CoinbaseApiError(message = "Risk screening request failed.")
         }
 
-        val flagged = response.flagged || response.riskLevel.equals("high", ignoreCase = true)
-        if (flagged) {
+        if (response.flagged) {
             throw AddressRejectedError()
         }
-        return true
+
+        return when (response.riskLevel.trim().lowercase()) {
+            "low" -> true
+            "high" -> throw AddressRejectedError()
+            else -> throw CoinbaseApiError(message = "Risk screening response was inconclusive.")
+        }
     }
 }
 
@@ -63,6 +74,6 @@ private data class CoinbaseRiskRequest(
 
 @Serializable
 private data class CoinbaseRiskResponse(
-    val flagged: Boolean = false,
-    @SerialName("risk_level") val riskLevel: String = "unknown",
+    val flagged: Boolean,
+    @SerialName("risk_level") val riskLevel: String,
 )
