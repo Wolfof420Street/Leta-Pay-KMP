@@ -117,6 +117,13 @@ agentkit-sidecar/yarn-debug.log*
 agentkit-sidecar/yarn-error.log*
 
 
-# AI Agent configurations
+# AI Agent configurations & internal audits
 .agents/
 .agent/
+PRODUCTION_AUDIT/
+
+# Local environment & OS files
+.env
+.env.local
+.env.*.local
+Thumbs.db
