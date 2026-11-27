@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.Flow
 
 interface TransactionRepository {
     fun getTransactions(): Flow<Resource<List<Any>>>
-    suspend fun buildTransaction(request: BuildRequest): Resource<BuildResponse>
+    suspend fun buildTransaction(request: BuildRequest, chainId: Long): Resource<BuildResponse>
     suspend fun sendTransaction(
         signedTx: String,
         toAddress: String,

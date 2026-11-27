@@ -65,11 +65,12 @@ class TransactionRepositoryImpl(
         }
     }
 
-    override suspend fun buildTransaction(request: BuildRequest): Resource<BuildResponse> {
+    override suspend fun buildTransaction(request: BuildRequest, chainId: Long): Resource<BuildResponse> {
         return try {
             val sessionToken = sessionRepository.sessionState.value.session?.sessionToken
                 ?: throw SessionExpiredError()
-            val result = transactionApi.buildTransaction(sessionToken, request)
+            require(chainId > 0L) { "Chain id must be an explicit positive integer." }
+            val result = transactionApi.buildTransaction(sessionToken, request, chainId)
             Resource.Success(result)
         } catch (throwable: Throwable) {
             Resource.Error(throwable.toAppError())
@@ -87,17 +88,6 @@ class TransactionRepositoryImpl(
             val sessionToken = sessionRepository.sessionState.value.session?.sessionToken
                 ?: throw SessionExpiredError()
             val idempotencyKey = UUIDGenerator.generateUUID()
-            val now = Clock.System.now().toEpochMilliseconds()
-            appDatabase.transactionDao.upsertTransaction(
-                TransactionEntity(
-                    idempotencyKey = idempotencyKey,
-                    assetId = asset,
-                    chainId = chainId,
-                    amount = amount,
-                    status = TransactionStatus.Broadcasting,
-                    updatedAt = now,
-                ),
-            )
             val result = transactionApi.sendTransaction(
                 sessionToken = sessionToken,
                 signedTx = signedTx,
@@ -107,9 +97,7 @@ class TransactionRepositoryImpl(
                 chainId = chainId,
                 idempotencyKey = idempotencyKey,
             )
-            val statusResult = runCatching {
-                transactionApi.fetchTransactionStatus(sessionToken, result.txHash)
-            }.getOrNull()
+            val statusResult = transactionApi.fetchTransactionStatus(sessionToken, result.txHash)
             appDatabase.transactionDao.upsertTransaction(
                 TransactionEntity(
                     idempotencyKey = idempotencyKey,
@@ -117,7 +105,7 @@ class TransactionRepositoryImpl(
                     assetId = asset,
                     chainId = chainId,
                     amount = amount,
-                    status = statusResult?.status?.toTransactionStatus() ?: result.status.toTransactionStatus(),
+                    status = statusResult.status.toTransactionStatus(),
                     updatedAt = Clock.System.now().toEpochMilliseconds(),
                 ),
             )
@@ -147,5 +135,6 @@ private fun String.toTransactionStatus(): TransactionStatus = when (lowercase())
     "submitted", "pending" -> TransactionStatus.Submitted
     "confirmed", "success" -> TransactionStatus.Confirmed
     "cancelled", "canceled" -> TransactionStatus.Cancelled
-    else -> TransactionStatus.Failed
+    "unknown", "legacy_unverified" -> TransactionStatus.Unknown
+    else -> TransactionStatus.Unknown
 }

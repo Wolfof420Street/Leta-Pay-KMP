@@ -25,6 +25,7 @@ data class TradeUiState(
     val toAmount: String = "",
     val fromToken: String = "ETH",
     val toToken: String = "USDC",
+    val chainId: Long? = null,
     val estimatedFeeUsd: String = "",
     val quoteId: String? = null,
     val executionMessage: String? = null,
@@ -42,6 +43,10 @@ class TradeViewModel(
         _uiState.update { it.copy(fromAmount = amount) }
     }
 
+    fun selectChain(chainId: Long?) {
+        _uiState.update { it.copy(chainId = chainId, quoteId = null, toAmount = "", estimatedFeeUsd = "") }
+    }
+
     fun requestQuote() {
         val state = _uiState.value
         val amount = state.fromAmount.trim()
@@ -49,16 +54,30 @@ class TradeViewModel(
             _uiState.update { it.copy(errorMessage = "Enter an amount before requesting a quote.") }
             return
         }
+        val chainId = state.chainId
+        if (chainId == null || chainId <= 0L) {
+            _uiState.update { it.copy(errorMessage = "Select an explicit supported network before requesting a quote.") }
+            return
+        }
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, executionMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null,
+                    executionMessage = null,
+                    quoteId = null,
+                    toAmount = "",
+                    estimatedFeeUsd = "",
+                )
+            }
             when (
                 val result = swapRepository.quote(
                     SwapQuoteRequest(
                         fromAsset = state.fromToken,
                         toAsset = state.toToken,
                         amount = amount,
-                        chain = 1,
+                        chain = chainId,
                     ),
                 )
             ) {
@@ -77,6 +96,7 @@ class TradeViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            quoteId = null,
                             errorMessage = result.error.message,
                         )
                     }
@@ -90,7 +110,7 @@ class TradeViewModel(
         val quoteId = _uiState.value.quoteId ?: return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, executionMessage = null) }
             when (val result = swapRepository.execute(quoteId)) {
                 is Resource.Success -> {
                     _uiState.update {
@@ -108,6 +128,7 @@ class TradeViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            quoteId = null,
                             errorMessage = result.error.message,
                         )
                     }

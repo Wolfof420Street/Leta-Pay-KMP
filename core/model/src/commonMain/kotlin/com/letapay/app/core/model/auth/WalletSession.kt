@@ -23,4 +23,5 @@ data class WalletSession(
     val avatarUrl: String? = null,
     val createdAtEpochMillis: Long? = null,
     val lastActiveAtEpochMillis: Long? = null,
+    val expiresAtEpochMillis: Long? = null,
 )
