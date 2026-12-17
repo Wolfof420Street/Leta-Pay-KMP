@@ -64,12 +64,18 @@ app/manifest-merger-release-report.txt
 
 # Exclude Google services from prod flavour
 cmp-android/src/prod/google-services.json
+google-services.json
 
 # Keystores - NEVER COMMIT THESE!
 keystores/*.keystore
 keystores/*.jks
 *.keystore
 *.jks
+*.p8
+*.pem
+match_ci_key
+match_ci_key.pub
+*ServiceCredentialsFile.json
 
 version.txt
 fastlane/report.xml
@@ -81,6 +87,13 @@ secrets.env
 secrets/
 !secrets/.gitkeep
 !secrets/*.template
+secrets_demo/.match_password
+secrets_demo/*.p8
+secrets_demo/match_ci_key
+secrets_demo/match_ci_key.pub
+secrets_demo/*ServiceCredentialsFile.json
+secrets_demo/shared_keys.env
+!secrets_demo/shared_keys.env.template
 PROJECT_SETUP_INFO.txt
 
 # iOS Secrets - NEVER COMMIT THESE!
@@ -124,6 +137,9 @@ PRODUCTION_AUDIT/
 
 # Local environment & OS files
 .env
+.env.*
+!.env.*.example
+!.env.*.template
 .env.local
 .env.*.local
 Thumbs.db

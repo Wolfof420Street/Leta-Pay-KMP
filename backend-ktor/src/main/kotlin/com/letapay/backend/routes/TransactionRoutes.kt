@@ -16,7 +16,7 @@ import com.letapay.backend.error.MissingIdempotencyKeyError
 import com.letapay.backend.error.TransactionExecutionUnavailableError
 import com.letapay.backend.blockchain.SupportedChainRegistry
 import com.letapay.backend.blockchain.TransactionOperation
-import com.letapay.backend.middleware.enforceGlobalAndWalletRateLimit
+import com.letapay.backend.middleware.enforceWalletRateLimit
 import com.letapay.backend.middleware.killSwitchGuard
 import com.letapay.backend.model.transaction.BuildRequest
 import com.letapay.backend.security.WalletPrincipal
@@ -80,7 +80,7 @@ private fun Route.configureBuildRoute(
     post("/build") {
         call.killSwitchGuard()
         val principal = requireNotNull(call.principal<WalletPrincipal>())
-        call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+        call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
         if (call.request.headers["Idempotency-Key"].isNullOrBlank()) throw MissingIdempotencyKeyError()
         val request = call.receive<BuildRequest>()
         val chainHeader = call.request.headers["X-Chain-Id"]
@@ -104,7 +104,7 @@ private fun Route.configureSendRoute(
     post("/send") {
         call.killSwitchGuard()
         val principal = requireNotNull(call.principal<WalletPrincipal>())
-        call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+        call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
         throw TransactionExecutionUnavailableError()
     }
 }

@@ -11,7 +11,7 @@ import com.letapay.backend.blockchain.SupportedChainRegistry
 import com.letapay.backend.blockchain.TransactionOperation
 import com.letapay.backend.error.TransactionExecutionUnavailableError
 import com.letapay.backend.error.UnsupportedChainError
-import com.letapay.backend.middleware.enforceGlobalAndWalletRateLimit
+import com.letapay.backend.middleware.enforceWalletRateLimit
 import com.letapay.backend.middleware.killSwitchGuard
 import com.letapay.backend.model.swap.SwapQuoteRequest
 import com.letapay.backend.security.WalletPrincipal
@@ -35,7 +35,7 @@ fun Route.configureSwapRoutes() {
             post("/quote") {
                 call.killSwitchGuard()
                 val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
                 val request = call.receive<SwapQuoteRequest>()
                 if (!chainRegistry.isKnown(request.chain)) throw UnsupportedChainError()
                 chainRegistry.requireCapability(request.chain, TransactionOperation.SWAP_QUOTE)
@@ -46,7 +46,7 @@ fun Route.configureSwapRoutes() {
             post("/execute") {
                 call.killSwitchGuard()
                 val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
                 throw TransactionExecutionUnavailableError()
             }
         }

@@ -27,7 +27,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.koin.ktor.ext.get
@@ -146,6 +149,26 @@ class Phase7Test {
         val response = client.post("/auth/request-nonce") {
             contentType(ContentType.Application.Json)
             setBody("""{"walletAddress":"$oversizedWallet"}""")
+        }
+
+        assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+    }
+
+    @Test
+    fun `oversized body without a declared length returns 413`() = testApplication {
+        application { configureApp(backendTestOverrides()) }
+
+        val response = client.post("/auth/request-nonce") {
+            setBody(
+                object : OutgoingContent.WriteChannelContent() {
+                    override val contentType = ContentType.Application.Json
+                    override val contentLength: Long? = null
+
+                    override suspend fun writeTo(channel: ByteWriteChannel) {
+                        channel.writeFully(ByteArray(70_000) { 'a'.code.toByte() })
+                    }
+                },
+            )
         }
 
         assertEquals(HttpStatusCode.PayloadTooLarge, response.status)

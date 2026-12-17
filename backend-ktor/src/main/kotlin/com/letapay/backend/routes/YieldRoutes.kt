@@ -8,7 +8,7 @@
 package com.letapay.backend.routes
 
 import com.letapay.backend.error.TransactionExecutionUnavailableError
-import com.letapay.backend.middleware.enforceGlobalAndWalletRateLimit
+import com.letapay.backend.middleware.enforceWalletRateLimit
 import com.letapay.backend.middleware.killSwitchGuard
 import com.letapay.backend.security.WalletPrincipal
 import com.letapay.backend.service.RateLimiterService
@@ -31,7 +31,7 @@ fun Route.configureYieldRoutes() {
         route("/yield") {
             get("/opportunities") {
                 val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
                 val chainParam = call.request.queryParameters["chain"]
                 val chain = chainParam?.toLongOrNull()
                     ?: chainParam?.let { throw com.letapay.backend.error.InvalidRequestError("chain must be a valid numeric chain id.") }
@@ -41,20 +41,20 @@ fun Route.configureYieldRoutes() {
             post("/stake") {
                 call.killSwitchGuard()
                 val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
                 throw TransactionExecutionUnavailableError()
             }
 
             post("/unstake") {
                 call.killSwitchGuard()
                 val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
                 throw TransactionExecutionUnavailableError()
             }
 
             get("/positions") {
                 val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
                 throw TransactionExecutionUnavailableError()
             }
         }

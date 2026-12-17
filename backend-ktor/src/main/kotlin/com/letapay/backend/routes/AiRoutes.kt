@@ -10,7 +10,8 @@
 package com.letapay.backend.routes
 
 import com.letapay.backend.error.UpstreamTimeoutError
-import com.letapay.backend.middleware.enforceGlobalAndWalletRateLimit
+import com.letapay.backend.middleware.enforceAiRateLimit
+import com.letapay.backend.middleware.enforceWalletRateLimit
 import com.letapay.backend.middleware.killSwitchGuard
 import com.letapay.backend.model.ai.ParseRequest
 import com.letapay.backend.model.ai.PlanRequest
@@ -41,7 +42,8 @@ fun Route.configureAiRoutes() {
     authenticate("session-auth") {
         route("/ai") {
             sse("/chat-stream") {
-                requireNotNull(call.principal<WalletPrincipal>())
+                val principal = requireNotNull(call.principal<WalletPrincipal>())
+                call.enforceAiRateLimit(rateLimiter, principal.walletAddress)
                 val event = call.request.queryParameters["event"].orEmpty()
                 val txHash = call.request.queryParameters["txHash"]
                 aiCommandService.streamSummary(event = event, txHash = txHash).collect { chunk ->
@@ -52,7 +54,8 @@ fun Route.configureAiRoutes() {
 
         route("/api/ai") {
             post("/chat-stream") {
-                requireNotNull(call.principal<WalletPrincipal>())
+                val principal = requireNotNull(call.principal<WalletPrincipal>())
+                call.enforceAiRateLimit(rateLimiter, principal.walletAddress)
                 val request = if (call.request.contentType().match(ContentType.Application.Json)) {
                     call.receive<PlanRequest>()
                 } else {
@@ -72,7 +75,8 @@ fun Route.configureAiRoutes() {
         route("/ai") {
             post("/parse") {
                 val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceAiRateLimit(rateLimiter, principal.walletAddress)
                 val request = call.receive<ParseRequest>()
                 try {
                     call.respond(withTimeout(10_000L) { aiCommandService.parse(request.message) })
@@ -86,7 +90,8 @@ fun Route.configureAiRoutes() {
                 // reaches parsing or AI when value moves are frozen.
                 call.killSwitchGuard()
                 val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceGlobalAndWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
+                call.enforceAiRateLimit(rateLimiter, principal.walletAddress)
                 val request = call.receive<PlanRequest>()
                 try {
                     call.respond(withTimeout(20_000L) { aiCommandService.plan(request.message) })

@@ -77,7 +77,6 @@ interface YieldService {
 
     suspend fun requireOpportunity(opportunityId: String): YieldOpportunity
 
-    suspend fun reconcilePositions()
 }
 
 @Suppress("TooManyFunctions")
@@ -182,8 +181,8 @@ class DefaultYieldService(
                 it[currentValue] = amount
                 it[currentValueUsd] = "0.00"
                 it[accruedRewards] = "0.00"
-                // Optimistic active status keeps the MVP WalletConnect flow simple until receipt reconciliation lands.
-                it[status] = StakingStatus.Active.name
+                // An unsigned transaction is not evidence that staking succeeded.
+                it[status] = StakingStatus.PendingStake.name
                 it[chainId] = opportunity.chain
                 it[createdAt] = now
             }
@@ -213,32 +212,6 @@ class DefaultYieldService(
         return UnstakeResponse(unsignedTx = unsignedTx, unbondingDays = opportunity.unbondingDays)
     }
 
-    override suspend fun reconcilePositions() {
-        val activeRows = db {
-            StakingPositions.selectAll()
-                .where { StakingPositions.status eq StakingStatus.Active.name }
-                .toList()
-        }
-        activeRows.forEach { row ->
-            val staked = row[StakingPositions.stakedAmount].toBigDecimalOrZero()
-            val current = staked.multiply(RECONCILIATION_GROWTH_FACTOR).setScale(6, RoundingMode.DOWN)
-            val rewards = current.subtract(staked).coerceAtLeast(BigDecimal.ZERO).setScale(6, RoundingMode.DOWN)
-            val opportunity = findOpportunity(row[StakingPositions.opportunityId])
-            val currentUsd = pricePosition(
-                amount = current.stripTrailingZeros().toPlainString(),
-                asset = opportunity.outputAsset,
-                chain = row[StakingPositions.chainId],
-            )
-            db {
-                StakingPositions.update({ StakingPositions.positionId eq row[StakingPositions.positionId] }) {
-                    it[StakingPositions.currentValue] = current.stripTrailingZeros().toPlainString()
-                    it[StakingPositions.accruedRewards] = rewards.stripTrailingZeros().toPlainString()
-                    it[StakingPositions.currentValueUsd] = currentUsd
-                }
-            }
-        }
-    }
-
     override suspend fun requireOpportunity(opportunityId: String): YieldOpportunity =
         findOpportunity(opportunityId)
 
@@ -247,6 +220,8 @@ class DefaultYieldService(
         val usdValue = amount.toBigDecimalOrZero().multiply(quote.price.toBigDecimalOrZero())
         return usdValue.setScale(2, RoundingMode.HALF_UP).toPlainString()
     }
+
+    private fun String.toBigDecimalOrZero(): BigDecimal = toBigDecimalOrNull() ?: BigDecimal.ZERO
 
     private fun findOpportunity(opportunityId: String): YieldOpportunity =
         opportunities.firstOrNull { it.opportunityId == opportunityId } ?: throw OpportunityNotFoundError()
@@ -408,12 +383,9 @@ class DefaultYieldService(
         )
     }
 
-    private fun String.toBigDecimalOrZero(): BigDecimal = toBigDecimalOrNull() ?: BigDecimal.ZERO
-
     companion object {
         private val WEI_MULTIPLIER = BigDecimal("1000000000000000000")
         private val USDC_MULTIPLIER = BigDecimal("1000000")
-        private val RECONCILIATION_GROWTH_FACTOR = BigDecimal("1.0005")
         private const val LIDO_OPPORTUNITY_ID = "lido-eth-1"
         private const val AAVE_OPPORTUNITY_ID = "aave-usdc-137"
         private const val LIDO_CONTRACT = "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84"

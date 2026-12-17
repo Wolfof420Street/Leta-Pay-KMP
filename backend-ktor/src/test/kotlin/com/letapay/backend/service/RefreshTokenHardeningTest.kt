@@ -238,7 +238,7 @@ class RefreshTokenHardeningTest {
     }
 
     @Test
-    fun `valid rotation, invalid secret, expired token, reuse revocation, and cross-wallet isolation`(): Unit = runBlocking {
+    fun `sequential refresh rotations work and reuse revokes family`(): Unit = runBlocking {
         val walletA = "0x1111111111111111111111111111111111111111"
         val walletB = "0x2222222222222222222222222222222222222222"
         val familyA = UUID.randomUUID().toString()
@@ -257,16 +257,18 @@ class RefreshTokenHardeningTest {
             authService.rotateRefreshToken(expiredToken, null)
         }
 
-        // Valid rotation succeeds
+        // Multiple ordinary rotations must remain usable even though ancestors are revoked.
         val rotated = authService.rotateRefreshToken(tokenA, "fp-1")
         assertFalse(rotated.refreshToken == tokenA)
+        val rotatedAgain = authService.rotateRefreshToken(rotated.refreshToken, null)
+        assertFalse(rotatedAgain.refreshToken == rotated.refreshToken)
 
         // Reuse of original tokenA revokes familyA
         assertFailsWith<TokenFamilyRevokedError> {
             authService.rotateRefreshToken(tokenA, null)
         }
         assertFailsWith<TokenFamilyRevokedError> {
-            authService.rotateRefreshToken(rotated.refreshToken, null)
+            authService.rotateRefreshToken(rotatedAgain.refreshToken, null)
         }
 
         // Cross-wallet isolation: walletB's familyB remains valid

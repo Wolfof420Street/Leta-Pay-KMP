@@ -22,7 +22,6 @@ import com.letapay.backend.plugins.configureSerialization
 import com.letapay.backend.plugins.configureStatusPages
 import com.letapay.backend.service.ConfirmationWatcher
 import com.letapay.backend.service.RedisClient
-import com.letapay.backend.service.YieldService
 import io.ktor.client.HttpClient
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStarted
@@ -52,7 +51,6 @@ fun Application.configureApp(vararg overrides: org.koin.core.module.Module) {
     configureKoog()
     configureRouting()
 
-    val yieldService = get<YieldService>()
     val confirmationWatcher = get<ConfirmationWatcher>()
     val redisClient = get<RedisClient>()
     val backendHttpClient = get<HttpClient>()
@@ -77,17 +75,6 @@ fun Application.configureApp(vararg overrides: org.koin.core.module.Module) {
     }
 
     if (appConfig.isProduction) {
-        reconciliationScope.launch {
-            while (isActive) {
-                try {
-                    yieldService.reconcilePositions()
-                } catch (exception: Exception) {
-                    log.warn("Position reconciliation failed", exception)
-                }
-                delay(5 * 60 * 1000L)
-            }
-        }
-
         reconciliationScope.launch {
             try {
                 confirmationWatcher.watch()

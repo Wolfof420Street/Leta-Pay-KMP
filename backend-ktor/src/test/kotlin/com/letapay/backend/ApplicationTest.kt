@@ -18,6 +18,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -33,6 +36,37 @@ class ApplicationTest {
 
         assertEquals(HttpStatusCode.OK, response.status)
         assertTrue(response.bodyAsText().contains("\"status\""))
+    }
+
+    @Test
+    fun `metrics requires an authenticated session`() = testBackendApplication {
+        application { configureApp(backendTestOverrides()) }
+
+        val anonymousResponse = client.get("/metrics")
+        assertEquals(HttpStatusCode.Unauthorized, anonymousResponse.status)
+
+        val authenticatedResponse = client.get("/metrics") {
+            header(HttpHeaders.Authorization, "Bearer ${testJwt()}")
+        }
+        assertEquals(HttpStatusCode.OK, authenticatedResponse.status)
+    }
+
+    @Test
+    fun `openapi document describes protected and disabled operations`() = testBackendApplication {
+        application { configureApp(backendTestOverrides()) }
+
+        val response = client.get("/openapi")
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertTrue(response.headers[HttpHeaders.ContentType].orEmpty().contains("application/json"))
+
+        val document = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+        val paths = document.getValue("paths").jsonObject
+        val send = paths.getValue("/transactions/send").jsonObject.getValue("post").jsonObject
+        val disabledStatus = send.getValue("responses").jsonObject.getValue("503").jsonObject
+        assertTrue(
+            disabledStatus.getValue("description").jsonPrimitive.toString().contains("unavailable"),
+        )
+        assertTrue(paths.containsKey("/prices/{chain}/{asset}"))
     }
 
     @Test
@@ -93,6 +127,31 @@ class ApplicationTest {
 
         val limitedResponse = requireNotNull(limited) { "Expected to hit rate limit within 180 requests" }
         assertTrue(limitedResponse.headers.contains("Retry-After"))
+    }
+
+    @Test
+    fun `ai request budget is isolated per wallet`() = testBackendApplication {
+        application { configureApp(backendTestOverrides()) }
+
+        val walletA = testJwt()
+        val walletB = TestAuthSessionFactory.issueToken(
+            wallet = "0x1111111111111111111111111111111111111111",
+            sessionId = "ai-isolation-b",
+        )
+        repeat(21) {
+            client.post("/ai/parse") {
+                header(HttpHeaders.Authorization, "Bearer $walletA")
+                contentType(ContentType.Application.Json)
+                setBody("""{"message":"balance"}""")
+            }
+        }
+
+        val isolatedResponse = client.post("/ai/parse") {
+            header(HttpHeaders.Authorization, "Bearer $walletB")
+            contentType(ContentType.Application.Json)
+            setBody("""{"message":"balance"}""")
+        }
+        assertEquals(HttpStatusCode.OK, isolatedResponse.status)
     }
 
     @Test

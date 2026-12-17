@@ -10,7 +10,9 @@
 package com.letapay.backend.routes
 
 import com.letapay.backend.error.UpstreamTimeoutError
+import com.letapay.backend.middleware.enforcePublicPriceRateLimit
 import com.letapay.backend.service.PricingService
+import com.letapay.backend.service.RateLimiterService
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -21,9 +23,11 @@ import org.koin.ktor.ext.inject
 
 fun Route.configurePriceRoutes() {
     val pricingService by inject<PricingService>()
+    val rateLimiter by inject<RateLimiterService>()
 
     route("/prices") {
         get("/{chain}/{asset}") {
+            call.enforcePublicPriceRateLimit(rateLimiter)
             val chain = requireNotNull(call.parameters["chain"])
             val asset = requireNotNull(call.parameters["asset"])
             try {

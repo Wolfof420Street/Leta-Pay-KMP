@@ -55,6 +55,7 @@ data class StakingPosition(
 
 @Serializable
 enum class StakingStatus {
+    PendingStake,
     Active,
     PendingUnstake,
     Unstaked,

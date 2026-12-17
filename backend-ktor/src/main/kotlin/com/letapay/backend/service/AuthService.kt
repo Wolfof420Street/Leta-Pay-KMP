@@ -191,17 +191,11 @@ class DefaultAuthService(
             )
         }
 
-        // Step 3: Short atomic CAS write transaction; concurrent reuse triggers family-wide revocation.
+        // Step 3: Short atomic CAS write transaction; concurrent or previously revoked
+        // token reuse triggers family-wide revocation. A revoked ancestor alone is
+        // expected during normal rotation and must not invalidate its active child.
         val provisionalTokens = db {
             val now = System.currentTimeMillis()
-            val familyHasRevokedRow = Sessions.selectAll()
-                .where { (Sessions.familyId eq candidate.familyId) and Sessions.revokedAt.isNotNull() }
-                .any()
-            if (familyHasRevokedRow) {
-                revokeFamily(candidate.familyId, now)
-                return@db null
-            }
-
             if (candidate.expiresAt <= now) {
                 throw RefreshTokenExpiredError()
             }

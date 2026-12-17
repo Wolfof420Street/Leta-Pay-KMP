@@ -23,11 +23,35 @@ import io.micrometer.prometheusmetrics.PrometheusConfig
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import org.slf4j.MDC
 import org.slf4j.event.Level
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
+import java.io.ByteArrayOutputStream
 
 val RequestStartedKey = io.ktor.util.AttributeKey<Long>("requestStartedAt")
 val PrometheusRegistryKey = io.ktor.util.AttributeKey<PrometheusMeterRegistry>("prometheusRegistry")
 
 private val RequestHardeningPlugin = createApplicationPlugin(name = "RequestHardeningPlugin") {
+    onCallReceive { call ->
+        transformBody { body ->
+            if (call.request.contentLength()?.let { it > MAX_REQUEST_BODY_BYTES } == true) {
+                throw PayloadTooLargeError()
+            }
+            val output = ByteArrayOutputStream(MAX_REQUEST_BODY_BYTES)
+            val buffer = ByteArray(8 * 1024)
+            var totalBytes = 0
+            while (true) {
+                val remainingWithOverflowByte = MAX_REQUEST_BODY_BYTES + 1 - totalBytes
+                val count = body.readAvailable(buffer, 0, minOf(buffer.size, remainingWithOverflowByte))
+                if (count == -1) break
+                if (count == 0) continue
+                totalBytes += count
+                if (totalBytes > MAX_REQUEST_BODY_BYTES) throw PayloadTooLargeError()
+                output.write(buffer, 0, count)
+            }
+            ByteReadChannel(output.toByteArray())
+        }
+    }
+
     onCall { call ->
         val requestId = call.request.headers["X-Request-ID"].toSafeRequestId()
         MDC.put("requestId", requestId)
@@ -37,7 +61,7 @@ private val RequestHardeningPlugin = createApplicationPlugin(name = "RequestHard
         principal?.sessionId?.let { MDC.put("sessionId", it) }
         call.extractTxHash()?.let { MDC.put("txHash", it) }
         val contentLength = call.request.contentLength()
-        if (contentLength != null && contentLength > 64 * 1024) {
+        if (contentLength != null && contentLength > MAX_REQUEST_BODY_BYTES) {
             // Fix: reject oversized payloads before route handlers deserialize
             // them so every endpoint shares the same 64 KB ceiling.
             throw PayloadTooLargeError()
@@ -50,6 +74,8 @@ private val RequestHardeningPlugin = createApplicationPlugin(name = "RequestHard
         MDC.remove("requestId")
     }
 }
+
+private const val MAX_REQUEST_BODY_BYTES = 64 * 1024
 
 fun Application.configureMonitoring() {
     install(CallLogging) {
