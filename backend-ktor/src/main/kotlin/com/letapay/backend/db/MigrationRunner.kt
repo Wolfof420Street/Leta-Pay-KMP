@@ -711,8 +711,6 @@ object MigrationRunner {
     private val INT8_NULL = ColumnSpec(setOf("int8"), null, true)
     private val INT4_NN = ColumnSpec(setOf("int4"), null, false)
     private val INT4_NULL = ColumnSpec(setOf("int4"), null, true)
-    private val BOOL_NN = ColumnSpec(setOf("bool"), null, false)
-
     private val EXPECTED_V1_PKS: Map<String, List<String>> = mapOf(
         "sessions" to listOf("id"),
         "nonces" to listOf("nonce"),

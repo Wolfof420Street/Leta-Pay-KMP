@@ -11,26 +11,34 @@ authoritative backend findings register. Implemented credential-file exclusion,
 refresh rotation correction, wallet/IP rate limits, authenticated metrics access,
 removal of fabricated staking growth, streaming request-size enforcement, and
 accurate OpenAPI operations. The acceptance gate remains closed pending
-credential-owner actions, a yield regression test, proxy deployment verification,
-and disposition of existing static-analysis findings.
+credential-owner actions and production proxy verification. A deterministic
+yield-service regression test now verifies pending status and immutable balances
+across repeated reads.
 
 ## 2. Audit findings addressed
 
-- **F-01 (PARTIAL):** Added ignore rules and removed credential-like local files
-  from the Git index without deleting the local working copies.
+- **F-01 (BLOCKED):** Ignore rules are effective and sensitive files are no
+  longer tracked at HEAD. Gitleaks found candidates in reachable history and
+  local key files; validity/ownership must be confirmed before rotation.
 - **F-02 (PASS):** Normal sequential refreshes no
   longer fail merely because a prior token in the family was revoked. The
   compare-and-set still detects a reused or concurrently consumed token and
   revokes the family.
 - **F-03 (PASS):** Removed the shared
   `global:all` limiter bucket.
-- **F-04 (PARTIAL):** Rate-limit keys use Fly's edge-provided `Fly-Client-IP`;
-  `X-Forwarded-For` remains ignored. Deployed proxy topology needs verification.
+- **F-04 (BLOCKED for production verification):** Rate-limit keys use Fly's
+  edge-provided `Fly-Client-IP`; `X-Forwarded-For` remains ignored. Local tests
+  verify spoofed XFF cannot rotate a bucket and that distinct Fly IP values
+  produce distinct buckets. These tests cannot prove Fly overwrites the header
+  or that the origin is inaccessible directly; staging verification is required.
 - **F-05 (PASS):** AI calls have per-wallet and
   per-IP minute and daily budgets on parsing, planning, and both streaming
   routes. Public prices now have per-IP minute and daily budgets.
-- **F-07 (PARTIAL):** Removed the scheduled 0.05% compounded position growth and
-  stopped creating new staking positions as `Active` before chain evidence.
+- **F-07 (PASS for current implementation):** Removed scheduled compounded
+  growth and new positions remain `PendingStake` without chain evidence. A
+  deterministic H2 service test verifies status and balances stay unchanged
+  across repeated reads. There is no reconciliation method or worker remaining;
+  repeated reconciliation is therefore not applicable until one is introduced.
 - **F-08 (PASS):** `/metrics` now requires an
   authenticated session. `/openapi` now returns a JSON OpenAPI document with
   routes, authentication, response codes, required headers, and disabled
@@ -48,6 +56,7 @@ that register; they are tracked here only where they overlap the supplied Phase
 
 - `PRODUCTION_IMPLEMENTATION_TRACKER.md`
 - `PHASE_1_SECURITY_HARDENING.md`
+- `backend-ktor/src/test/kotlin/com/letapay/backend/service/YieldServiceHardeningTest.kt`
 
 ## 4. Files modified
 
@@ -67,6 +76,8 @@ that register; they are tracked here only where they overlap the supplied Phase
 - `backend-ktor/src/main/kotlin/com/letapay/backend/plugins/Monitoring.kt`
 - `backend-ktor/src/main/kotlin/com/letapay/backend/model/yield/YieldModels.kt`
 - `backend-ktor/src/main/kotlin/com/letapay/backend/service/YieldService.kt`
+- `backend-ktor/src/main/kotlin/com/letapay/backend/service/CoinbaseService.kt`
+- `backend-ktor/src/main/kotlin/com/letapay/backend/db/MigrationRunner.kt`
 - `backend-ktor/src/main/kotlin/com/letapay/backend/Application.kt`
 
 Credential-like paths removed from the index: `.env.dev`, `.env.staging`,
@@ -94,6 +105,10 @@ credential-bearing files under `secrets_demo/`. Local copies remain present.
 - Metrics authentication test.
 - OpenAPI JSON and disabled-operation documentation test.
 - Oversized body test with an unspecified content length.
+- Yield service test proving pending status and unchanged principal/rewards
+  across repeated position retrieval.
+- Public-price tests for X-Forwarded-For spoof resistance and distinct Fly IP
+  buckets.
 
 ## 7. Tests executed and build results
 
@@ -103,36 +118,73 @@ credential-bearing files under `secrets_demo/`. Local copies remain present.
   --tests 'com.letapay.backend.service.RefreshTokenHardeningTest' --tests
   'com.letapay.backend.ApplicationTest'` — **PASS** (BUILD SUCCESSFUL; 146
   actionable tasks).
-- Previous full backend suite: `./gradlew --offline --no-daemon :backend-ktor:test` —
-  **PASS** on final rerun (119 tests, 13 skipped, 0 failures, 0 errors). One
-  earlier run had an order-sensitive failure in
-  `AuthRoutesTest.reuse of rotated refresh token revokes the active token
-  family` at its initial signature-verification response; that test passed in
-  isolation and the complete suite passed on rerun. The transient failure was
-  not suppressed.
-- Static analysis: `./gradlew --no-daemon :backend-ktor:detekt` — **FAIL**
-  (106 weighted issues across the backend, including existing findings in
-  `MigrationRunner`, `DependencyInjection`, `CoinbaseService`, auth tests, and
-  other files). The changed regression test was shortened after the first
-  analysis and the rerun reported 106 weighted issues. No findings were
-  suppressed.
-- Latest focused run for `Phase7Test`, `ApplicationTest`, `PriceRoutesTest`,
-  and `RefreshTokenHardeningTest` — **PASS** (26 tests; 0 failures/errors).
+- Focused hardening tests: `./gradlew --offline --no-daemon :backend-ktor:test
+  --tests 'com.letapay.backend.service.YieldServiceHardeningTest' --tests
+  'com.letapay.backend.PriceRoutesTest'` — **PASS** (4 tests).
 - Final full backend suite: `./gradlew --offline --no-daemon :backend-ktor:test`
-  — **PASS** (BUILD SUCCESSFUL; 122 tests, 13 skipped, 0 failures, 0 errors).
-- One overlapping run observed a compile failure because it compiled while
-  edits were in flight and included a temporarily removed helper. The helper
-  was restored before the clean focused rerun.
+  — **PASS** (125 tests, 13 skipped, 0 failures/errors).
+- Detekt: `./gradlew --offline --no-daemon :backend-ktor:detekt` — **FAIL**
+  (107 weighted issues / 107 findings in XML). Categories: 72 line-length style
+  findings; 13 `UseCheckOrError` findings (mostly defensive test assertions);
+  22 maintainability findings covering complexity, nesting, method/class size,
+  return/throw counts, and one complex condition. Detekt has no dedicated
+  security rules enabled, so its output is not evidence that the code has no
+  security defects. Manual review found a floating-point price validation and
+  replaced it with `BigDecimal`; the `InstanceOfCheckForException` finding was
+  removed with a redundant timeout check, and an unused schema property was
+  removed. Remaining findings are style/maintainability or test idiom issues;
+  no unsafe behavior was identified in them. Broad decomposition/formatting is
+  deferred to avoid unrelated rewrites. Detekt is not green.
+- Formatting: `./gradlew --offline --no-daemon :backend-ktor:spotlessCheck` —
+  **FAIL** across many backend Kotlin files, including generated `bin/main`
+  content and source files. The global formatter was not applied because it
+  would rewrite dozens of files outside this batch.
+- Build: `./gradlew --offline --no-daemon :backend-ktor:build` — **FAIL** at
+  Detekt. `:backend-ktor:assemble` also **FAILS** because `distTar`/`distZip`
+  see duplicate `common-desktop` JAR entries. Docker-targeted
+  `:backend-ktor:buildFatJar` — **PASS** (BUILD SUCCESSFUL).
+- PostgreSQL integration: 12 destructive PostgreSQL 16 tests were skipped
+  because `PG_TEST_ALLOW_DESTRUCTIVE=true`, `PG_TEST_URL`, and a disposable
+  `PG_TEST_CREATED_DB` were not provided. The test suite intentionally refuses
+  to run without that guarded environment. One Redis integration test was
+  skipped because its explicit disposable Redis URL was not configured. Local
+  H2-backed unit/integration tests did execute.
 
 ## 8. Security implications
 
-Several tracked environment and key files have non-placeholder-looking values
-or valid credential formats. They must be treated as potentially exposed until
-the credential owner verifies them. No values were printed. The affected paths
+Several environment and key files tracked in prior commits have
+non-placeholder-looking values or valid credential formats. Treat them as
+potentially exposed until the credential owner verifies them. No values were printed. The affected paths
 appear in reachable Git history (four to six commits per path in the inspected
 repository). Rotate confirmed live secrets and signing keys, then arrange
 history sanitization and coordinate the rewritten history with all clones. No
 credentials were rotated and no history was rewritten.
+
+### Credential inventory result
+
+- **Requires owner review:** `.env.dev`, `.env.staging`, both Android signing
+  keystores, `cmp-android/google-services.json`, the Firebase and Play service
+  credential JSON files, `secrets_demo/APNAuthKey.p8`, `AuthKey.p8`,
+  `match_ci_key`, `.match_password`, and `shared_keys.env`. Staging Firebase
+  configuration in the tracked client source also contains a GCP API-key
+  candidate and needs project-owner restriction/status review.
+- **Confirmed examples/test data:** `secrets.env.template`,
+  `secrets_demo/shared_keys.env.template`, and the temporary dotenv values in
+  `EnvLoaderTest` are example/test fixtures. Gitleaks matches in the API docs
+  are sample idempotency tokens. The match on `JwtKeyProviderImpl.kt` is the
+  PEM parser's marker string; that source generates a random development key
+  pair and contains no embedded private-key PEM.
+- Redacted Gitleaks scans reported 27 working-tree matches (including duplicate
+  generated files and the ignored local key files) and 81 history matches across
+  28 commits. History matches include Firebase/GCP key candidates, the APNs and
+  Apple key files, the CI private key, source/test examples, and documentation
+  samples. These are scanner detections, not proof that each value remains
+  active. Given the repository's GitHub location, treat potentially live
+  credentials in history as exposed to repository readers until confirmed.
+- `git ls-files` confirms the sensitive paths are not tracked at HEAD; the
+  preserved local copies match `.gitignore`. Ordinary `git add` skips them.
+  `git add -f` can override ignore rules. No Gitleaks pre-commit/CI enforcement
+  was found, so the repository cannot prevent a deliberate force-add on its own.
 
 ### Rotation checklist
 
@@ -153,32 +205,57 @@ credentials were rotated and no history was rewritten.
 
 - The owner must classify potentially live credentials and authorize/coordinate
   rotation; no rotation or history rewrite was performed.
-- Fly forwarded-header trust relies on the documented edge header; deployed
-  proxy topology and origin reachability still need operational verification.
-- No dedicated service-level yield regression test proves pending positions do
-  not accrue rewards; source review confirms reconciliation and growth were removed.
+- Production Fly header overwriting, source IP behavior, multi-machine/shared
+  Redis behavior, and direct private-network origin reachability have not been
+  tested. Use the staging procedure below before treating F-04 as verified.
 - Confirmed live credentials require owner action; no automatic rotation or
   shared-history rewrite was performed.
 - Staking still lacks receipt reconciliation; pending positions are not proof
   of successful staking.
-- No commit was created.
 
 ## 10. Acceptance criteria status
 
 | Criterion | Status |
 | --- | --- |
-| Secret-like files are appropriately handled | PARTIAL |
+| Secret-like files are appropriately handled | BLOCKED (owner must classify and rotate potentially live values; history cleanup follows) |
 | Refresh rotation supports multiple sequential requests | PASS (focused regression test) |
 | Genuine token reuse is detected | PASS (focused regression test) |
 | Rate limits are isolated between users | PASS (AI wallet-isolation route test) |
-| AI and public price endpoints have abuse protection | PASS (abuse/isolation and price budget tests) |
-| No artificial staking growth remains | PARTIAL (source corrected; test evidence pending) |
+| AI and public price endpoints have abuse protection | PASS (abuse, wallet isolation, XFF resistance, IP bucket isolation, and price budget tests) |
+| No artificial staking growth remains | PASS for current code; no reconciliation worker/method exists |
 | Sensitive operational endpoints are protected | PASS (`/metrics` authentication and OpenAPI tests) |
 | Request-size limits cannot be bypassed through chunked transfer | PASS (oversized body without declared length rejected) |
-| Relevant automated tests pass | PASS (final full suite: 122 tests, 13 skipped, 0 failures/errors); detekt reports 106 weighted findings |
+| Relevant automated tests pass | PARTIAL (125 pass, 13 skipped, 0 failures/errors; PostgreSQL and Redis integration gates remain environment-dependent) |
+| Production proxy behavior verified | BLOCKED (staging/infrastructure access required) |
+| Security/correctness static-analysis findings resolved | PASS for reviewed Detekt findings (no security rules configured); financial amount validation was corrected; remaining findings are documented style/maintainability/test idiom |
+| No critical Phase 1 issues remain | BLOCKED (credential owner and production proxy gates remain) |
 
-## 11. Recommended next steps
+## 11. Required external gates
 
-Add a service-level yield regression test, verify deployed proxy topology,
-classify/rotate any live credentials with the owner, and disposition detekt
-findings before considering the Phase 1 gate.
+1. Credential owner classifies each item above, checks provider activity and
+   access logs, rotates/revokes every confirmed live value, updates deployment
+   secret stores, and coordinates history sanitization. No history rewrite is
+   authorized or performed by this work.
+2. Deploy the branch to isolated Fly staging with at least two app Machines and
+   shared Redis. From two independent external client IPs, exercise the public
+   price limit; one IP must hit 429 while the other remains allowed. Repeat with
+   changing `X-Forwarded-For` and `Fly-Client-IP` headers from one source; the
+   observed bucket must continue to follow that source's real IP. Repeat across
+   both Machines to verify shared buckets.
+3. From an authorized test Machine in the same Fly organization, attempt a
+   direct connection to the app's private address while forging
+   `Fly-Client-IP`. Confirm the application cannot be reached directly, or
+   restrict private networking to an approved subnet/proxy before rollout.
+   [Fly support guidance](https://community.fly.io/t/security-guidance-verifying-fly-proxy-socket-peers-and-forwarded-headers/28891)
+   says the edge overwrites `Fly-Client-IP` for HTTP service requests, but
+   private Machine networking can bypass the proxy.
+4. Run the guarded PostgreSQL 16 migration suite against a newly created,
+   disposable database with `PG_TEST_ALLOW_DESTRUCTIVE=true` and matching
+   `PG_TEST_URL`/`PG_TEST_CREATED_DB`; run the disposable Redis test with its
+   documented integration URL.
+5. Correct Spotless target exclusions for generated `bin` output and schedule
+   the remaining source formatting cleanup. Review/fix the remaining Detekt
+   maintainability findings in a separate scoped batch.
+
+Phase 1 remains **PARTIAL** until externally dependent credential and proxy
+gates are evidenced. Do not begin Phase 2.

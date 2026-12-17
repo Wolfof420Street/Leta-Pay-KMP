@@ -8,6 +8,7 @@
 package com.letapay.backend
 
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,5 +23,46 @@ class PriceRoutesTest {
         }
 
         assertEquals(HttpStatusCode.TooManyRequests, client.get("/prices/ethereum/ETH").status)
+    }
+
+    @Test
+    fun `client supplied x forward header cannot rotate the price request budget`() = testBackendApplication {
+        application { configureApp(backendTestOverrides()) }
+
+        repeat(60) { attempt ->
+            assertEquals(
+                HttpStatusCode.OK,
+                client.get("/prices/ethereum/ETH") {
+                    header("X-Forwarded-For", "198.51.100.$attempt")
+                }.status,
+            )
+        }
+
+        assertEquals(
+            HttpStatusCode.TooManyRequests,
+            client.get("/prices/ethereum/ETH") {
+                header("X-Forwarded-For", "203.0.113.199")
+            }.status,
+        )
+    }
+
+    @Test
+    fun `fly client ip buckets are distinct`() = testBackendApplication {
+        application { configureApp(backendTestOverrides()) }
+
+        repeat(60) {
+            assertEquals(
+                HttpStatusCode.OK,
+                client.get("/prices/ethereum/ETH") { header("Fly-Client-IP", "198.51.100.10") }.status,
+            )
+        }
+        assertEquals(
+            HttpStatusCode.TooManyRequests,
+            client.get("/prices/ethereum/ETH") { header("Fly-Client-IP", "198.51.100.10") }.status,
+        )
+        assertEquals(
+            HttpStatusCode.OK,
+            client.get("/prices/ethereum/ETH") { header("Fly-Client-IP", "198.51.100.11") }.status,
+        )
     }
 }

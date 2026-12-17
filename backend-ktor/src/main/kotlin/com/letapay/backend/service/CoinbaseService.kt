@@ -27,6 +27,7 @@ import io.ktor.client.request.accept
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -102,7 +103,8 @@ class DefaultCoinbaseService(
                 }
 
                 val amount = spotPriceResponse.data.amount
-                val isValidAmount = amount.isNotBlank() && (amount.toDoubleOrNull()?.let { it > 0.0 } == true)
+                val isValidAmount = amount.isNotBlank() &&
+                    (amount.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true)
                 if (!isValidAmount) {
                     throw CoinbaseApiError(message = "Invalid spot price amount in provider response.")
                 }
@@ -131,10 +133,7 @@ class DefaultCoinbaseService(
             throw UpstreamTimeoutError()
         } catch (_: HttpRequestTimeoutException) {
             throw UpstreamTimeoutError()
-        } catch (e: Exception) {
-            if (e is java.net.SocketTimeoutException) {
-                throw UpstreamTimeoutError()
-            }
+        } catch (_: Exception) {
             throw CoinbaseApiError(message = "Spot price request failed.")
         }
     }
