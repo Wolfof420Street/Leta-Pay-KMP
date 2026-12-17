@@ -1,3 +1,12 @@
+/*
+ * Copyright 2026 Mifos Initiative
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
+ */
 package com.letapay.backend.service
 
 import com.letapay.backend.config.AppConfig
@@ -25,35 +34,42 @@ import kotlin.test.assertTrue
 
 class HealthServiceTest {
     @Test
-    fun `health is ok when db, redis, and sidecar are healthy even with construction capability disabled`() = runBlocking {
-        FakeSidecarHealthServer(
-            status = 200,
-            body = """{"status":"ok","checks":{"internalAuth":true,"maxTransactionValueEth":true,"process":true},"capabilities":{"transactionConstructionAvailable":false}}""",
-        ).use { server ->
-            testHttpClient().use { client ->
-                val service = DefaultHealthService(
-                    dataSource = h2DataSource(),
-                    redisClient = RedisClient(""),
-                    httpClient = client,
-                    appConfig = testConfig(server.baseUrl),
-                )
+    fun `health is ok when db, redis, and sidecar are healthy even with construction capability disabled`() =
+        runBlocking {
+            FakeSidecarHealthServer(
+                status = 200,
+                body = """
+                {"status":"ok","checks":{"internalAuth":true,"maxTransactionValueEth":true,"process":true},
+                "capabilities":{"transactionConstructionAvailable":false}}
+                """.trimIndent().replace("\n", ""),
+            ).use { server ->
+                testHttpClient().use { client ->
+                    val service = DefaultHealthService(
+                        dataSource = h2DataSource(),
+                        redisClient = RedisClient(""),
+                        httpClient = client,
+                        appConfig = testConfig(server.baseUrl),
+                    )
 
-                val snapshot = service.status()
+                    val snapshot = service.status()
 
-                assertEquals("ok", snapshot.status)
-                assertEquals("ok", snapshot.db)
-                assertEquals("ok", snapshot.redis)
-                assertEquals("ok", snapshot.sidecar)
-                assertEquals(1, server.requestCount.get())
+                    assertEquals("ok", snapshot.status)
+                    assertEquals("ok", snapshot.db)
+                    assertEquals("ok", snapshot.redis)
+                    assertEquals("ok", snapshot.sidecar)
+                    assertEquals(1, server.requestCount.get())
+                }
             }
         }
-    }
 
     @Test
     fun `health is degraded and does not retry when sidecar reports 503 degraded`() = runBlocking {
         FakeSidecarHealthServer(
             status = 503,
-            body = """{"status":"degraded","checks":{"internalAuth":true,"maxTransactionValueEth":false,"process":true},"capabilities":{"transactionConstructionAvailable":false}}""",
+            body = """
+                {"status":"degraded","checks":{"internalAuth":true,"maxTransactionValueEth":false,"process":true},
+                "capabilities":{"transactionConstructionAvailable":false}}
+            """.trimIndent().replace("\n", ""),
         ).use { server ->
             testHttpClient().use { client ->
                 val service = DefaultHealthService(

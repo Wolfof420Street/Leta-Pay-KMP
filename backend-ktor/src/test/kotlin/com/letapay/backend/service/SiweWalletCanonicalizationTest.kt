@@ -1,3 +1,12 @@
+/*
+ * Copyright 2026 Mifos Initiative
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
+ */
 package com.letapay.backend.service
 
 import com.letapay.app.core.domain.RateLimiter
@@ -47,7 +56,6 @@ import org.web3j.crypto.Keys
 import org.web3j.crypto.Sign
 import java.nio.charset.StandardCharsets
 import java.time.Instant
-import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -128,29 +136,30 @@ class SiweWalletCanonicalizationTest {
     }
 
     @Test
-    fun `nonce requested in lowercase verifies with checksummed SIWE message and propagates canonical identity`() = kotlinx.coroutines.runBlocking {
-        val lowerAddress = WALLET_A.address.lowercase()
-        val checksumAddress = Keys.toChecksumAddress(WALLET_A.address)
-        val generated = authService.generateNonce(lowerAddress)
-        val message = buildSiweMessage(checksumAddress, generated.nonce)
+    fun `nonce requested in lowercase verifies with checksummed SIWE message and propagates canonical identity`() =
+        kotlinx.coroutines.runBlocking {
+            val lowerAddress = WALLET_A.address.lowercase()
+            val checksumAddress = Keys.toChecksumAddress(WALLET_A.address)
+            val generated = authService.generateNonce(lowerAddress)
+            val message = buildSiweMessage(checksumAddress, generated.nonce)
 
-        val tokens = authService.verify(
-            VerifyRequest(
-                walletAddress = checksumAddress,
-                message = message,
-                signature = sign(message, WALLET_A),
-            ),
-        )
+            val tokens = authService.verify(
+                VerifyRequest(
+                    walletAddress = checksumAddress,
+                    message = message,
+                    signature = sign(message, WALLET_A),
+                ),
+            )
 
-        val decoded = jwtTokenService.verifier.verify(tokens.sessionToken)
-        assertEquals(lowerAddress, decoded.subject)
-        assertEquals(lowerAddress, recordedFirebaseClaims.single().first)
+            val decoded = jwtTokenService.verifier.verify(tokens.sessionToken)
+            assertEquals(lowerAddress, decoded.subject)
+            assertEquals(lowerAddress, recordedFirebaseClaims.single().first)
 
-        val storedWallet = transaction {
-            Sessions.selectAll().single()[Sessions.walletAddress]
+            val storedWallet = transaction {
+                Sessions.selectAll().single()[Sessions.walletAddress]
+            }
+            assertEquals(lowerAddress, storedWallet)
         }
-        assertEquals(lowerAddress, storedWallet)
-    }
 
     @Test
     fun `nonce requested in checksummed case verifies with lowercase SIWE message`() = kotlinx.coroutines.runBlocking {
@@ -171,158 +180,163 @@ class SiweWalletCanonicalizationTest {
     }
 
     @Test
-    fun `verify rejects mismatched request walletAddress different wallet signature and replay`() = kotlinx.coroutines.runBlocking {
-        val lowerA = WALLET_A.address.lowercase()
-        val lowerB = WALLET_B.address.lowercase()
-        val nonce = authService.generateNonce(lowerA).nonce
+    fun `verify rejects mismatched request walletAddress different wallet signature and replay`() =
+        kotlinx.coroutines.runBlocking {
+            val lowerA = WALLET_A.address.lowercase()
+            val lowerB = WALLET_B.address.lowercase()
+            val nonce = authService.generateNonce(lowerA).nonce
 
-        val messageA = buildSiweMessage(Keys.toChecksumAddress(WALLET_A.address), nonce)
-        assertFailsWith<InvalidRequestError> {
-            authService.verify(
-                VerifyRequest(
-                    walletAddress = lowerB,
-                    message = messageA,
-                    signature = sign(messageA, WALLET_A),
-                ),
-            )
-        }
-
-        val messageB = buildSiweMessage(lowerB, nonce)
-        assertFailsWith<NonceAlreadyUsedError> {
-            authService.verify(
-                VerifyRequest(
-                    walletAddress = lowerB,
-                    message = messageB,
-                    signature = sign(messageB, WALLET_B),
-                ),
-            )
-        }
-
-        assertFailsWith<InvalidWalletSignatureError> {
-            authService.verify(
-                VerifyRequest(
-                    walletAddress = lowerA,
-                    message = messageA,
-                    signature = sign(messageA, WALLET_B),
-                ),
-            )
-        }
-
-        authService.verify(
-            VerifyRequest(
-                walletAddress = lowerA,
-                message = messageA,
-                signature = sign(messageA, WALLET_A),
-            ),
-        )
-
-        assertFailsWith<NonceAlreadyUsedError> {
-            authService.verify(
-                VerifyRequest(
-                    walletAddress = lowerA,
-                    message = messageA,
-                    signature = sign(messageA, WALLET_A),
-                ),
-            )
-        }
-        Unit
-    }
-
-    @Test
-    fun `wallet-scoped services normalize case variants and isolate different wallets`() = kotlinx.coroutines.runBlocking {
-        val lowerA = WALLET_A.address.lowercase()
-        val upperA = "0x" + WALLET_A.address.removePrefix("0x").uppercase()
-        val lowerB = WALLET_B.address.lowercase()
-
-        val deviceTokenService = DatabaseDeviceTokenService()
-        deviceTokenService.upsert(upperA, "fcm-token-a", "ANDROID")
-        assertEquals(1, deviceTokenService.activeTokens(lowerA).size)
-        assertEquals(0, deviceTokenService.activeTokens(lowerB).size)
-
-        transaction {
-            Transactions.insert {
-                it[txHash] = "0x" + "1".repeat(64)
-                it[walletAddress] = lowerA
-                it[toAddress] = lowerB
-                it[status] = "confirmed"
-                it[signedTx] = "0x1234"
-                it[createdAt] = System.currentTimeMillis()
-            }
-        }
-        val txService = DatabaseTransactionService()
-        assertEquals(1, txService.history(upperA, PaginatedRequest(20, 0)).total)
-        assertEquals(0, txService.history(lowerB, PaginatedRequest(20, 0)).total)
-    }
-
-    @Test
-    fun `pre-auth rate limiter derives wallet bucket from SIWE message and ignores spoofed request walletAddress`() = testApplication {
-        val observedKeys = mutableListOf<String>()
-        val recordingLimiter = RateLimiterService(
-            rateLimiter = object : RateLimiter {
-                override suspend fun isAllowed(key: String, maxRequests: Int, windowSeconds: Long): Boolean {
-                    observedKeys += key
-                    return true
-                }
-
-                override suspend fun reset(key: String) = Unit
-            },
-        )
-
-        application {
-            install(Koin) {
-                modules(
-                    module {
-                        single<AuthService> { authService }
-                        single<RateLimiterService> { recordingLimiter }
-                        single { jwtTokenService }
-                    },
+            val messageA = buildSiweMessage(Keys.toChecksumAddress(WALLET_A.address), nonce)
+            assertFailsWith<InvalidRequestError> {
+                authService.verify(
+                    VerifyRequest(
+                        walletAddress = lowerB,
+                        message = messageA,
+                        signature = sign(messageA, WALLET_A),
+                    ),
                 )
             }
-            install(Authentication) {
-                jwt("session-auth") {
-                    verifier(jwtTokenService.verifier)
-                    validate { null }
+
+            val messageB = buildSiweMessage(lowerB, nonce)
+            assertFailsWith<NonceAlreadyUsedError> {
+                authService.verify(
+                    VerifyRequest(
+                        walletAddress = lowerB,
+                        message = messageB,
+                        signature = sign(messageB, WALLET_B),
+                    ),
+                )
+            }
+
+            assertFailsWith<InvalidWalletSignatureError> {
+                authService.verify(
+                    VerifyRequest(
+                        walletAddress = lowerA,
+                        message = messageA,
+                        signature = sign(messageA, WALLET_B),
+                    ),
+                )
+            }
+
+            authService.verify(
+                VerifyRequest(
+                    walletAddress = lowerA,
+                    message = messageA,
+                    signature = sign(messageA, WALLET_A),
+                ),
+            )
+
+            assertFailsWith<NonceAlreadyUsedError> {
+                authService.verify(
+                    VerifyRequest(
+                        walletAddress = lowerA,
+                        message = messageA,
+                        signature = sign(messageA, WALLET_A),
+                    ),
+                )
+            }
+            Unit
+        }
+
+    @Test
+    fun `wallet-scoped services normalize case variants and isolate different wallets`() =
+        kotlinx.coroutines.runBlocking {
+            val lowerA = WALLET_A.address.lowercase()
+            val upperA = "0x" + WALLET_A.address.removePrefix("0x").uppercase()
+            val lowerB = WALLET_B.address.lowercase()
+
+            val deviceTokenService = DatabaseDeviceTokenService()
+            deviceTokenService.upsert(upperA, "fcm-token-a", "ANDROID")
+            assertEquals(1, deviceTokenService.activeTokens(lowerA).size)
+            assertEquals(0, deviceTokenService.activeTokens(lowerB).size)
+
+            transaction {
+                Transactions.insert {
+                    it[txHash] = "0x" + "1".repeat(64)
+                    it[walletAddress] = lowerA
+                    it[toAddress] = lowerB
+                    it[status] = "confirmed"
+                    it[signedTx] = "0x1234"
+                    it[createdAt] = System.currentTimeMillis()
                 }
             }
-            configureSerialization()
-            configureStatusPages()
-            intercept(ApplicationCallPipeline.Plugins) {
-                call.attributes.put(RequestStartedKey, System.currentTimeMillis())
+            val txService = DatabaseTransactionService()
+            assertEquals(1, txService.history(upperA, PaginatedRequest(20, 0)).total)
+            assertEquals(0, txService.history(lowerB, PaginatedRequest(20, 0)).total)
+        }
+
+    @Test
+    fun `pre-auth rate limiter derives wallet bucket from SIWE message and ignores spoofed request walletAddress`() =
+        testApplication {
+            val observedKeys = mutableListOf<String>()
+            val recordingLimiter = RateLimiterService(
+                rateLimiter = object : RateLimiter {
+                    override suspend fun isAllowed(key: String, maxRequests: Int, windowSeconds: Long): Boolean {
+                        observedKeys += key
+                        return true
+                    }
+
+                    override suspend fun reset(key: String) = Unit
+                },
+            )
+
+            application {
+                install(Koin) {
+                    modules(
+                        module {
+                            single<AuthService> { authService }
+                            single<RateLimiterService> { recordingLimiter }
+                            single { jwtTokenService }
+                        },
+                    )
+                }
+                install(Authentication) {
+                    jwt("session-auth") {
+                        verifier(jwtTokenService.verifier)
+                        validate { null }
+                    }
+                }
+                configureSerialization()
+                configureStatusPages()
+                intercept(ApplicationCallPipeline.Plugins) {
+                    call.attributes.put(RequestStartedKey, System.currentTimeMillis())
+                }
+                routing {
+                    configureAuthRoutes()
+                }
             }
-            routing {
-                configureAuthRoutes()
+
+            val lowerA = WALLET_A.address.lowercase()
+            val checksumA = Keys.toChecksumAddress(WALLET_A.address)
+            val victimB = WALLET_B.address.lowercase()
+
+            val nonceResp = client.post("/auth/request-nonce") {
+                contentType(ContentType.Application.Json)
+                setBody("""{"walletAddress":"$checksumA"}""")
             }
+            assertEquals(HttpStatusCode.OK, nonceResp.status)
+            val nonce = Regex(""""nonce":"([^"]+)"""").find(nonceResp.bodyAsText())!!.groupValues[1]
+
+            val siweA = buildSiweMessage(checksumA, nonce)
+            val mismatchedResp = client.post("/auth/verify-signature") {
+                contentType(ContentType.Application.Json)
+                val payload = """{"walletAddress":"$victimB","message":${siweA.asJsonString()},""" +
+                    """"signature":"${sign(siweA, WALLET_A)}"}"""
+                setBody(payload)
+            }
+            assertEquals(HttpStatusCode.BadRequest, mismatchedResp.status)
+
+            val malformedResp = client.post("/auth/verify-signature") {
+                contentType(ContentType.Application.Json)
+                setBody("""{"walletAddress":"$victimB","message":"not a siwe message","signature":"0x1234"}""")
+            }
+            assertEquals(HttpStatusCode.BadRequest, malformedResp.status)
+
+            assertTrue(observedKeys.contains("preauth:wallet:$lowerA"))
+            assertTrue(observedKeys.contains("preauth:wallet:unknown-wallet"))
+            assertTrue(observedKeys.none { it == "preauth:wallet:$victimB" })
+            assertTrue(observedKeys.any { it.startsWith("preauth:ip:") })
         }
-
-        val lowerA = WALLET_A.address.lowercase()
-        val checksumA = Keys.toChecksumAddress(WALLET_A.address)
-        val victimB = WALLET_B.address.lowercase()
-
-        val nonceResp = client.post("/auth/request-nonce") {
-            contentType(ContentType.Application.Json)
-            setBody("""{"walletAddress":"$checksumA"}""")
-        }
-        assertEquals(HttpStatusCode.OK, nonceResp.status)
-        val nonce = Regex(""""nonce":"([^"]+)"""").find(nonceResp.bodyAsText())!!.groupValues[1]
-
-        val siweA = buildSiweMessage(checksumA, nonce)
-        val mismatchedResp = client.post("/auth/verify-signature") {
-            contentType(ContentType.Application.Json)
-            setBody("""{"walletAddress":"$victimB","message":${siweA.asJsonString()},"signature":"${sign(siweA, WALLET_A)}"}""")
-        }
-        assertEquals(HttpStatusCode.BadRequest, mismatchedResp.status)
-
-        val malformedResp = client.post("/auth/verify-signature") {
-            contentType(ContentType.Application.Json)
-            setBody("""{"walletAddress":"$victimB","message":"not a siwe message","signature":"0x1234"}""")
-        }
-        assertEquals(HttpStatusCode.BadRequest, malformedResp.status)
-
-        assertTrue(observedKeys.contains("preauth:wallet:$lowerA"))
-        assertTrue(observedKeys.contains("preauth:wallet:unknown-wallet"))
-        assertTrue(observedKeys.none { it == "preauth:wallet:$victimB" })
-        assertTrue(observedKeys.any { it.startsWith("preauth:ip:") })
-    }
 
     private fun sign(message: String, credentials: Credentials): String {
         val signature = Sign.signPrefixedMessage(

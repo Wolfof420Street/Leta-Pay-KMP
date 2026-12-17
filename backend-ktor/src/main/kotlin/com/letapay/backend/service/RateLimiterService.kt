@@ -42,19 +42,27 @@ class RateLimiterService(
     ) {
         require(windowMs > 0) { "windowMs must be > 0" }
         val windowSeconds = ceil(windowMs / 1000.0).toLong()
-        val allowed = try {
-            withTimeout(timeoutMs) {
-                rateLimiter.isAllowed(key, limit, windowSeconds)
-            }
-        } catch (_: TimeoutCancellationException) {
-            throw RateLimiterUnavailableError()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Exception) {
-            throw RateLimiterUnavailableError()
-        }
+        val allowed = checkAllowedFailClosed(key, limit, windowSeconds, timeoutMs)
+            ?: throw RateLimiterUnavailableError()
         if (!allowed) {
             throw RateLimitExceededError(retryAfterSeconds = ceil(windowMs / 1000.0).toInt())
         }
+    }
+
+    private suspend fun checkAllowedFailClosed(
+        key: String,
+        limit: Int,
+        windowSeconds: Long,
+        timeoutMs: Long,
+    ): Boolean? = try {
+        withTimeout(timeoutMs) {
+            rateLimiter.isAllowed(key, limit, windowSeconds)
+        }
+    } catch (_: TimeoutCancellationException) {
+        null
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        null
     }
 }

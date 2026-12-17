@@ -1,9 +1,18 @@
+/*
+ * Copyright 2026 Mifos Initiative
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
+ */
 package com.letapay.backend.config
 
 import com.letapay.app.core.domain.RateLimiter
 import com.letapay.backend.backendTestOverrides
-import com.letapay.backend.plugins.configureDependencyInjection
 import com.letapay.backend.configureApp
+import com.letapay.backend.plugins.configureDependencyInjection
 import com.letapay.backend.service.RedisClient
 import com.letapay.backend.testApplication
 import io.ktor.client.request.post
@@ -14,14 +23,14 @@ import io.ktor.http.contentType
 import io.ktor.server.config.MapApplicationConfig
 import kotlinx.coroutines.runBlocking
 import org.koin.core.qualifier.named
-import org.koin.ktor.ext.get
 import org.koin.dsl.module
+import org.koin.ktor.ext.get
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
-import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

@@ -30,23 +30,26 @@ class DotenvConfig(
     private fun readDotenv(): Map<String, String> {
         val env = (envLookup("ENV") ?: envLookup("ENVIRONMENT") ?: "dev").trim().lowercase()
         val fileName = when (env) {
-            "test" -> return emptyMap()
+            "test" -> null
             "staging", "stage" -> ".env.staging"
             "production", "prod" -> ".env"
             else -> ".env.dev"
         }
 
-        val file = File(baseDir, fileName)
-        if (!file.exists()) return emptyMap()
-        return buildMap {
-            file.bufferedReader().use { reader ->
-                reader.forEachLine { line ->
-                    val trimmed = line.trim()
-                    if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && trimmed.contains("=")) {
-                        val parts = trimmed.split("=", limit = 2)
-                        val key = parts[0].trim()
-                        val value = parts[1].trim().removeSurrounding("\"").removeSurrounding("'")
-                        put(key, value)
+        val file = fileName?.let { File(baseDir, it) }?.takeIf(File::exists)
+        return if (file == null) {
+            emptyMap()
+        } else {
+            buildMap {
+                file.bufferedReader().use { reader ->
+                    reader.forEachLine { line ->
+                        val trimmed = line.trim()
+                        if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && trimmed.contains("=")) {
+                            val parts = trimmed.split("=", limit = 2)
+                            val key = parts[0].trim()
+                            val value = parts[1].trim().removeSurrounding("\"").removeSurrounding("'")
+                            put(key, value)
+                        }
                     }
                 }
             }

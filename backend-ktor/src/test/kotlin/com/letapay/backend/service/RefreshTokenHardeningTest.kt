@@ -1,3 +1,12 @@
+/*
+ * Copyright 2026 Mifos Initiative
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
+ */
 package com.letapay.backend.service
 
 import com.letapay.app.core.domain.RateLimiter
@@ -6,7 +15,6 @@ import com.letapay.backend.config.RuntimeEnvironment
 import com.letapay.backend.db.Nonces
 import com.letapay.backend.db.Sessions
 import com.letapay.backend.error.InvalidRefreshTokenError
-import com.letapay.backend.error.RateLimitExceededError
 import com.letapay.backend.error.RateLimiterUnavailableError
 import com.letapay.backend.error.RefreshTokenExpiredError
 import com.letapay.backend.error.TokenFamilyRevokedError
@@ -85,7 +93,8 @@ class RefreshTokenHardeningTest {
     @BeforeTest
     fun setupDb() {
         Database.connect(
-            url = "jdbc:h2:mem:refresh-test-${UUID.randomUUID()};MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE",
+            url = "jdbc:h2:mem:refresh-test-${UUID.randomUUID()};" +
+                "MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE",
             driver = "org.h2.Driver",
             user = "sa",
             password = "",
@@ -171,7 +180,7 @@ class RefreshTokenHardeningTest {
         var authServiceCalls = 0
         val failingLimiter = object : RateLimiter {
             override suspend fun isAllowed(key: String, maxRequests: Int, windowSeconds: Long): Boolean {
-                throw IllegalStateException("Redis connection lost")
+                error("Redis connection lost")
             }
 
             override suspend fun reset(key: String) {}
@@ -245,7 +254,11 @@ class RefreshTokenHardeningTest {
         val familyB = UUID.randomUUID().toString()
         val tokenA = seedSession(walletA, familyA, expiresAt = System.currentTimeMillis() + 60_000L)
         val tokenB = seedSession(walletB, familyB, expiresAt = System.currentTimeMillis() + 60_000L)
-        val expiredToken = seedSession(walletA, UUID.randomUUID().toString(), expiresAt = System.currentTimeMillis() - 1_000L)
+        val expiredToken = seedSession(
+            walletA,
+            UUID.randomUUID().toString(),
+            expiresAt = System.currentTimeMillis() - 1_000L,
+        )
 
         // Invalid secret fails without mutating familyA
         assertFailsWith<InvalidRefreshTokenError> {
@@ -278,31 +291,32 @@ class RefreshTokenHardeningTest {
     }
 
     @Test
-    fun `concurrent refresh attempts against same token allow at most one winner and revoke family on race`() = runBlocking {
-        val wallet = "0x3333333333333333333333333333333333333333"
-        val familyId = UUID.randomUUID().toString()
-        val token = seedSession(wallet, familyId, expiresAt = System.currentTimeMillis() + 60_000L)
+    fun `concurrent refresh attempts against same token allow at most one winner and revoke family on race`() =
+        runBlocking {
+            val wallet = "0x3333333333333333333333333333333333333333"
+            val familyId = UUID.randomUUID().toString()
+            val token = seedSession(wallet, familyId, expiresAt = System.currentTimeMillis() + 60_000L)
 
-        val results = listOf(
-            async { runCatching { authService.rotateRefreshToken(token, null) } },
-            async { runCatching { authService.rotateRefreshToken(token, null) } },
-        ).awaitAll()
+            val results = listOf(
+                async { runCatching { authService.rotateRefreshToken(token, null) } },
+                async { runCatching { authService.rotateRefreshToken(token, null) } },
+            ).awaitAll()
 
-        val successes = results.count { it.isSuccess }
-        val failures = results.mapNotNull { it.exceptionOrNull() }
+            val successes = results.count { it.isSuccess }
+            val failures = results.mapNotNull { it.exceptionOrNull() }
 
-        assertEquals(1, successes, "Expected 1 winner, got failures=$failures")
-        assertEquals(1, failures.size)
-        assertTrue(failures.single() is TokenFamilyRevokedError)
+            assertEquals(1, successes, "Expected 1 winner, got failures=$failures")
+            assertEquals(1, failures.size)
+            assertTrue(failures.single() is TokenFamilyRevokedError)
 
-        // Because the losing concurrent call detected reuse, the entire family is revoked atomically.
-        val activeRows = transaction {
-            Sessions.selectAll()
-                .where { Sessions.familyId eq familyId }
-                .count { it[Sessions.revokedAt] == null }
+            // Because the losing concurrent call detected reuse, the entire family is revoked atomically.
+            val activeRows = transaction {
+                Sessions.selectAll()
+                    .where { Sessions.familyId eq familyId }
+                    .count { it[Sessions.revokedAt] == null }
+            }
+            assertEquals(0, activeRows)
         }
-        assertEquals(0, activeRows)
-    }
 
     private fun seedSession(walletAddress: String, familyId: String, expiresAt: Long): String {
         val selector = UUID.randomUUID().toString()

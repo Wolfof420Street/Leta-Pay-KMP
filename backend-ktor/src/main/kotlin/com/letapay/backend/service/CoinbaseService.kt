@@ -27,12 +27,12 @@ import io.ktor.client.request.accept
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
-import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.math.BigDecimal
 
 data class TxStatus(
     val confirmed: Boolean,
@@ -71,54 +71,7 @@ class DefaultCoinbaseService(
         val cacheKey = "$chain:${fromAsset.uppercase()}:${toAsset.uppercase()}"
         return try {
             circuitBreaker.execute {
-                if (failSpotPrice) {
-                    throw CoinbaseApiError(message = "Spot price unavailable.")
-                }
-                spotPriceFetchCount += 1
-                val product = "${fromAsset.uppercase()}-${toAsset.uppercase()}"
-                val response = httpClient.get("$baseUrl/v2/prices/$product/spot") {
-                    timeout {
-                        connectTimeoutMillis = 1_500L
-                        socketTimeoutMillis = 2_000L
-                    }
-                    retry {
-                        noRetry()
-                    }
-                    accept(ContentType.Application.Json)
-                }
-
-                if (response.status.value !in 200..299) {
-                    throw CoinbaseApiError(
-                        message = "Coinbase spot price request failed with status ${response.status.value}."
-                    )
-                }
-
-                val payload = response.bodyAsText()
-                val spotPriceResponse = try {
-                    json.decodeFromString<CoinbaseSpotPriceResponse>(payload)
-                } catch (_: SerializationException) {
-                    throw CoinbaseApiError(message = "Malformed Coinbase spot price response.")
-                } catch (_: IllegalArgumentException) {
-                    throw CoinbaseApiError(message = "Malformed Coinbase spot price response.")
-                }
-
-                val amount = spotPriceResponse.data.amount
-                val isValidAmount = amount.isNotBlank() &&
-                    (amount.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true)
-                if (!isValidAmount) {
-                    throw CoinbaseApiError(message = "Invalid spot price amount in provider response.")
-                }
-
-                val spotPrice = SpotPrice(
-                    fromAsset = fromAsset,
-                    toAsset = toAsset,
-                    chain = chain,
-                    price = amount,
-                )
-                // Cache policy C-A: Cache contents must not satisfy the active PRICE endpoint,
-                // but cache writes, if retained, must follow validated successful provider responses.
-                priceCache?.put(cacheKey, spotPrice.price)
-                spotPrice
+                fetchSpotPriceFromUpstream(fromAsset, toAsset, chain, cacheKey)
             }
         } catch (cancellation: CancellationException) {
             // Decision P-5: Cancellation preservation. Do not swallow or convert to fallback.
@@ -136,6 +89,68 @@ class DefaultCoinbaseService(
         } catch (_: Exception) {
             throw CoinbaseApiError(message = "Spot price request failed.")
         }
+    }
+
+    private suspend fun fetchSpotPriceFromUpstream(
+        fromAsset: String,
+        toAsset: String,
+        chain: Long,
+        cacheKey: String,
+    ): SpotPrice {
+        if (failSpotPrice) {
+            throw CoinbaseApiError(message = "Spot price unavailable.")
+        }
+        spotPriceFetchCount += 1
+        val product = "${fromAsset.uppercase()}-${toAsset.uppercase()}"
+        val response = httpClient.get("$baseUrl/v2/prices/$product/spot") {
+            timeout {
+                connectTimeoutMillis = 1_500L
+                socketTimeoutMillis = 2_000L
+            }
+            retry {
+                noRetry()
+            }
+            accept(ContentType.Application.Json)
+        }
+
+        if (response.status.value !in 200..299) {
+            throw CoinbaseApiError(
+                message = "Coinbase spot price request failed with status ${response.status.value}.",
+            )
+        }
+
+        val payload = response.bodyAsText()
+        val amount = decodeAndValidateSpotPriceAmount(payload)
+
+        val spotPrice = SpotPrice(
+            fromAsset = fromAsset,
+            toAsset = toAsset,
+            chain = chain,
+            price = amount,
+        )
+        // Cache policy C-A: Cache contents must not satisfy the active PRICE endpoint,
+        // but cache writes, if retained, must follow validated successful provider responses.
+        priceCache?.put(cacheKey, spotPrice.price)
+        return spotPrice
+    }
+
+    private fun decodeAndValidateSpotPriceAmount(payload: String): String {
+        val spotPriceResponse = decodeSpotPricePayload(payload)
+        val amount = spotPriceResponse.data.amount
+        val isValidAmount = amount.isNotBlank() &&
+            (amount.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true)
+        if (!isValidAmount) {
+            throw CoinbaseApiError(message = "Invalid spot price amount in provider response.")
+        }
+        return amount
+    }
+
+    private fun decodeSpotPricePayload(payload: String): CoinbaseSpotPriceResponse = try {
+        json.decodeFromString<CoinbaseSpotPriceResponse>(payload)
+    } catch (_: SerializationException) {
+        throw CoinbaseApiError(message = "Malformed Coinbase spot price response.")
+    } catch (_: IllegalArgumentException) {
+        throw CoinbaseApiError(message = "Malformed Coinbase spot price response.")
     }
 
     override suspend fun getSwapQuote(request: SwapQuoteRequest): SwapQuote =

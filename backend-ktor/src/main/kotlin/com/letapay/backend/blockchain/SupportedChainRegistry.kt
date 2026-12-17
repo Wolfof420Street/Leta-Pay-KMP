@@ -4,6 +4,8 @@
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
  */
 package com.letapay.backend.blockchain
 
@@ -30,6 +32,7 @@ data class ChainCapability(
     fun allows(operation: TransactionOperation): Boolean =
         configured && implemented && tested && productionApproved && operation in enabledOperations
 }
+
 /** Backend-owned source of truth. Listing a chain is not authorization to use it. */
 class SupportedChainRegistry(
     private val capabilities: Map<Long, ChainCapability> = defaultCandidates(),

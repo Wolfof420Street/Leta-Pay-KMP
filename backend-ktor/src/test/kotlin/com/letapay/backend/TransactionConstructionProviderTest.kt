@@ -4,12 +4,14 @@
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
  */
 package com.letapay.backend
 
-import com.letapay.backend.model.swap.SwapQuoteRequest
-import com.letapay.backend.model.swap.SwapQuote
 import com.letapay.backend.error.TransactionConstructionUnavailableException
+import com.letapay.backend.model.swap.SwapQuote
+import com.letapay.backend.model.swap.SwapQuoteRequest
 import com.letapay.backend.service.UnavailableTransactionConstructionProvider
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test

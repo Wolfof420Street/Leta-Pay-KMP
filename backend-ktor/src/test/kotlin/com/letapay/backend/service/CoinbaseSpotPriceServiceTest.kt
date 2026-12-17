@@ -1,3 +1,12 @@
+/*
+ * Copyright 2026 Mifos Initiative
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
+ */
 package com.letapay.backend.service
 
 import com.letapay.backend.error.CoinbaseApiError
@@ -9,7 +18,6 @@ import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
@@ -24,7 +32,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -305,40 +312,49 @@ class CoinbaseSpotPriceServiceTest {
     }
 
     @Test
-    fun `retry override isolation ensures PRICE has zero retries while shared client retries for other callers`() = runBlocking {
-        FakeCoinbaseServer(500, """{"error":"server error"}""").use { server ->
-            // Client configured identically to production shared HttpClient(CIO)
-            val sharedClient = HttpClient(CIO) {
-                install(HttpTimeout)
-                install(ContentNegotiation) { json() }
-                install(HttpRequestRetry) {
-                    maxRetries = 2
-                    retryIf { _, response -> response.status.value >= HttpStatusCode.InternalServerError.value }
-                    exponentialDelay(base = 10.0, maxDelayMs = 100)
+    fun `retry override isolation ensures PRICE has zero retries while shared client retries for other callers`() =
+        runBlocking {
+            FakeCoinbaseServer(500, """{"error":"server error"}""").use { server ->
+                // Client configured identically to production shared HttpClient(CIO)
+                val sharedClient = HttpClient(CIO) {
+                    install(HttpTimeout)
+                    install(ContentNegotiation) { json() }
+                    install(HttpRequestRetry) {
+                        maxRetries = 2
+                        retryIf { _, response -> response.status.value >= HttpStatusCode.InternalServerError.value }
+                        exponentialDelay(base = 10.0, maxDelayMs = 100)
+                    }
                 }
-            }
 
-            sharedClient.use { client ->
-                val service = DefaultCoinbaseService(
-                    httpClient = client,
-                    circuitBreaker = CircuitBreaker("coinbase-test"),
-                    baseUrl = server.baseUrl,
-                )
+                sharedClient.use { client ->
+                    val service = DefaultCoinbaseService(
+                        httpClient = client,
+                        circuitBreaker = CircuitBreaker("coinbase-test"),
+                        baseUrl = server.baseUrl,
+                    )
 
-                // PRICE request: must have ZERO retries
-                assertFailsWith<CoinbaseApiError> {
-                    service.getSpotPrice("ETH", "USD", 1L)
+                    // PRICE request: must have ZERO retries
+                    assertFailsWith<CoinbaseApiError> {
+                        service.getSpotPrice("ETH", "USD", 1L)
+                    }
+                    assertEquals(
+                        1,
+                        server.requestCount.get(),
+                        "PRICE request must have exactly 1 attempt (zero retries)",
+                    )
+
+                    // Unrelated request on the same shared client: must retry on 500
+                    server.requestCount.set(0)
+                    val response = client.get("${server.baseUrl}/other")
+                    assertEquals(HttpStatusCode.InternalServerError, response.status)
+                    assertEquals(
+                        3,
+                        server.requestCount.get(),
+                        "Unrelated request must retry 2 times (3 total attempts)",
+                    )
                 }
-                assertEquals(1, server.requestCount.get(), "PRICE request must have exactly 1 attempt (zero retries)")
-
-                // Unrelated request on the same shared client: must retry on 500
-                server.requestCount.set(0)
-                val response = client.get("${server.baseUrl}/other")
-                assertEquals(HttpStatusCode.InternalServerError, response.status)
-                assertEquals(3, server.requestCount.get(), "Unrelated request must retry 2 times (3 total attempts)")
             }
         }
-    }
 
     private fun testHttpClient(): HttpClient = HttpClient(CIO) {
         install(HttpTimeout)

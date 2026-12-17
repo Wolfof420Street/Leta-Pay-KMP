@@ -309,27 +309,26 @@ class DefaultAuthService(
         argon2.verify(hash, "$rawToken${config.refreshTokenPepper}")
 
     private fun verifySignature(walletAddress: String, message: String, signature: String): Boolean {
+        val expectedCanonical = WalletAddress.normalizeOrNull(walletAddress)
         val hex = signature.removePrefix("0x")
-        if (hex.length != 130) {
-            return false
-        }
-
-        return try {
-            val bytes = hex.chunked(2).map { it.toInt(16).toByte() }
-            val prefixed = "\u0019Ethereum Signed Message:\n${message.length}$message"
-            val msgHash = Hash.sha3(prefixed.toByteArray(StandardCharsets.UTF_8))
-            val signatureData = Sign.SignatureData(
-                bytes[64],
-                bytes.subList(0, 32).toByteArray(),
-                bytes.subList(32, 64).toByteArray(),
-            )
-            val recoveredKey = Sign.signedMessageHashToKey(msgHash, signatureData)
-            val recoveredAddress = Keys.toChecksumAddress(Keys.getAddress(recoveredKey)).lowercase()
-            val expectedCanonical = WalletAddress.normalizeOrNull(walletAddress) ?: return false
-
-            recoveredAddress == expectedCanonical
-        } catch (_: Exception) {
+        return if (expectedCanonical == null || hex.length != 130) {
             false
+        } else {
+            try {
+                val bytes = hex.chunked(2).map { it.toInt(16).toByte() }
+                val prefixed = "\u0019Ethereum Signed Message:\n${message.length}$message"
+                val msgHash = Hash.sha3(prefixed.toByteArray(StandardCharsets.UTF_8))
+                val signatureData = Sign.SignatureData(
+                    bytes[64],
+                    bytes.subList(0, 32).toByteArray(),
+                    bytes.subList(32, 64).toByteArray(),
+                )
+                val recoveredKey = Sign.signedMessageHashToKey(msgHash, signatureData)
+                val recoveredAddress = Keys.toChecksumAddress(Keys.getAddress(recoveredKey)).lowercase()
+                recoveredAddress == expectedCanonical
+            } catch (_: Exception) {
+                false
+            }
         }
     }
 

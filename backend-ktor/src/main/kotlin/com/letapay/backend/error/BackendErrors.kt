@@ -64,7 +64,11 @@ class TransactionExecutionUnavailableError :
     )
 
 class UnsupportedChainError :
-    BackendException("UNSUPPORTED_CHAIN", HttpStatusCode.ServiceUnavailable, "This chain and operation are not enabled.")
+    BackendException(
+        "UNSUPPORTED_CHAIN",
+        HttpStatusCode.ServiceUnavailable,
+        "This chain and operation are not enabled.",
+    )
 
 class MissingIdempotencyKeyError :
     BackendException("MISSING_IDEMPOTENCY_KEY", HttpStatusCode.BadRequest, "Idempotency-Key header is required.")

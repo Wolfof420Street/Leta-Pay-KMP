@@ -19,12 +19,12 @@ import io.ktor.server.auth.principal
 import io.ktor.server.metrics.micrometer.MicrometerMetrics
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.request.contentLength
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import io.micrometer.prometheusmetrics.PrometheusConfig
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import org.slf4j.MDC
 import org.slf4j.event.Level
-import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.readAvailable
 import java.io.ByteArrayOutputStream
 
 val RequestStartedKey = io.ktor.util.AttributeKey<Long>("requestStartedAt")
@@ -39,14 +39,16 @@ private val RequestHardeningPlugin = createApplicationPlugin(name = "RequestHard
             val output = ByteArrayOutputStream(MAX_REQUEST_BODY_BYTES)
             val buffer = ByteArray(8 * 1024)
             var totalBytes = 0
-            while (true) {
-                val remainingWithOverflowByte = MAX_REQUEST_BODY_BYTES + 1 - totalBytes
-                val count = body.readAvailable(buffer, 0, minOf(buffer.size, remainingWithOverflowByte))
-                if (count == -1) break
-                if (count == 0) continue
-                totalBytes += count
-                if (totalBytes > MAX_REQUEST_BODY_BYTES) throw PayloadTooLargeError()
-                output.write(buffer, 0, count)
+            var remainingWithOverflowByte = MAX_REQUEST_BODY_BYTES + 1
+            var count = body.readAvailable(buffer, 0, minOf(buffer.size, remainingWithOverflowByte))
+            while (count != -1) {
+                if (count > 0) {
+                    totalBytes += count
+                    if (totalBytes > MAX_REQUEST_BODY_BYTES) throw PayloadTooLargeError()
+                    output.write(buffer, 0, count)
+                    remainingWithOverflowByte = MAX_REQUEST_BODY_BYTES + 1 - totalBytes
+                }
+                count = body.readAvailable(buffer, 0, minOf(buffer.size, remainingWithOverflowByte))
             }
             ByteReadChannel(output.toByteArray())
         }

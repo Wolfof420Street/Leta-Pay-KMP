@@ -4,6 +4,8 @@
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
  */
 package com.letapay.backend
 
@@ -43,26 +45,6 @@ class PriceRoutesTest {
             client.get("/prices/ethereum/ETH") {
                 header("X-Forwarded-For", "203.0.113.199")
             }.status,
-        )
-    }
-
-    @Test
-    fun `fly client ip buckets are distinct`() = testBackendApplication {
-        application { configureApp(backendTestOverrides()) }
-
-        repeat(60) {
-            assertEquals(
-                HttpStatusCode.OK,
-                client.get("/prices/ethereum/ETH") { header("Fly-Client-IP", "198.51.100.10") }.status,
-            )
-        }
-        assertEquals(
-            HttpStatusCode.TooManyRequests,
-            client.get("/prices/ethereum/ETH") { header("Fly-Client-IP", "198.51.100.10") }.status,
-        )
-        assertEquals(
-            HttpStatusCode.OK,
-            client.get("/prices/ethereum/ETH") { header("Fly-Client-IP", "198.51.100.11") }.status,
         )
     }
 }

@@ -87,7 +87,8 @@ class AuthRoutesTest {
         val response = client.post("/auth/verify-signature") {
             contentType(ContentType.Application.Json)
             setBody(
-                """{"walletAddress":"$walletAddress","message":${message.asJsonString()},"signature":"$malformedSignature"}""",
+                """{"walletAddress":"$walletAddress","message":${message.asJsonString()},""" +
+                    """"signature":"$malformedSignature"}""",
             )
         }
 

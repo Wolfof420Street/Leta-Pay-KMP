@@ -76,7 +76,6 @@ interface YieldService {
     ): UnstakeResponse
 
     suspend fun requireOpportunity(opportunityId: String): YieldOpportunity
-
 }
 
 @Suppress("TooManyFunctions")
@@ -228,13 +227,16 @@ class DefaultYieldService(
 
     private fun ensureEnabled(opportunity: YieldOpportunity) {
         // Fix: Base opportunities are guarded by an explicit environment toggle so disabled rollouts fail closed.
-        if (opportunity.chain == 8453L &&
-            !(
-                (if (readBaseStakingEnvironment) System.getenv("BASE_STAKING_ENABLED")?.toBooleanStrictOrNull() else null)
-                    ?: System.getProperty("BASE_STAKING_ENABLED")?.toBooleanStrictOrNull()
-                    ?: false
-                )
-        ) {
+        val baseStakingEnabled = (
+            if (readBaseStakingEnvironment) {
+                System.getenv("BASE_STAKING_ENABLED")?.toBooleanStrictOrNull()
+            } else {
+                null
+            }
+            )
+            ?: System.getProperty("BASE_STAKING_ENABLED")?.toBooleanStrictOrNull()
+            ?: false
+        if (opportunity.chain == 8453L && !baseStakingEnabled) {
             throw OpportunityDisabledError()
         }
         if (!opportunity.enabled) {

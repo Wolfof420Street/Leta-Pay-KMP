@@ -12,8 +12,8 @@ package com.letapay.backend.plugins
 import com.letapay.backend.config.AppConfig
 import com.letapay.backend.routes.configureAiRoutes
 import com.letapay.backend.routes.configureAuthRoutes
-import com.letapay.backend.routes.configureContactRoutes
 import com.letapay.backend.routes.configureCapabilityRoutes
+import com.letapay.backend.routes.configureContactRoutes
 import com.letapay.backend.routes.configureDeviceTokenRoutes
 import com.letapay.backend.routes.configureHealthRoutes
 import com.letapay.backend.routes.configurePriceRoutes
@@ -34,12 +34,12 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.sse.SSE
-import org.koin.ktor.ext.get
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.koin.ktor.ext.get
 
 fun Application.configureRouting() {
     val appConfig = get<AppConfig>()
@@ -121,6 +121,13 @@ private fun openApiDocument(): JsonObject = buildJsonObject {
 }
 
 private fun openApiPaths(): JsonObject = buildJsonObject {
+    putPublicOpenApiPaths()
+    putAuthAndAccountOpenApiPaths()
+    putAiOpenApiPaths()
+    putMarketAndDefiOpenApiPaths()
+}
+
+private fun kotlinx.serialization.json.JsonObjectBuilder.putPublicOpenApiPaths() {
     put(
         "/health",
         getOperation("Backend health snapshot", false, "200" to "Healthy", "503" to "Degraded"),
@@ -132,6 +139,9 @@ private fun openApiPaths(): JsonObject = buildJsonObject {
     put("/openapi", getOperation("OpenAPI document", false, "200" to "This document"))
     put("/.well-known/jwks.json", getOperation("JWT verification keys", false, "200" to "JSON Web Key Set"))
     put("/capabilities/chains", getOperation("Supported chain capabilities", false, "200" to "Chain capabilities"))
+}
+
+private fun kotlinx.serialization.json.JsonObjectBuilder.putAuthAndAccountOpenApiPaths() {
     put(
         "/auth/request-nonce",
         postOperation(
@@ -197,6 +207,9 @@ private fun openApiPaths(): JsonObject = buildJsonObject {
             "401" to "Session required",
         ),
     )
+}
+
+private fun kotlinx.serialization.json.JsonObjectBuilder.putAiOpenApiPaths() {
     put(
         "/ai/chat-stream",
         getOperation(
@@ -238,6 +251,9 @@ private fun openApiPaths(): JsonObject = buildJsonObject {
             "503" to "Kill switch active",
         ),
     )
+}
+
+private fun kotlinx.serialization.json.JsonObjectBuilder.putMarketAndDefiOpenApiPaths() {
     put("/prices/{chain}/{asset}", getPriceOperation())
     put("/transactions/build", postTransactionBuildOperation())
     put(
@@ -389,7 +405,13 @@ private fun pathParameter(name: String, pattern: String? = null): JsonObject = b
     put("name", name)
     put("in", "path")
     put("required", true)
-    put("schema", buildJsonObject { put("type", "string"); pattern?.let { put("pattern", it) } })
+    put(
+        "schema",
+        buildJsonObject {
+            put("type", "string")
+            pattern?.let { put("pattern", it) }
+        },
+    )
 }
 
 private fun headerParameter(name: String, type: String): JsonObject = buildJsonObject {

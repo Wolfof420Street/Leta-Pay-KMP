@@ -45,7 +45,7 @@ class CoinbaseScreeningService(
                     setBody(CoinbaseRiskRequest(address = address))
                 }
                 if (httpResponse.status.value !in 200..299) {
-                    throw IllegalStateException("Risk screening provider returned an unsuccessful status.")
+                    error("Risk screening provider returned an unsuccessful status.")
                 }
                 httpResponse.body<CoinbaseRiskResponse>()
             }

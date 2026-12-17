@@ -137,7 +137,10 @@ data class AppConfig(
                 redisUrl = config.string(
                     path = "redis.url",
                     env = "REDIS_URL",
-                    default = if (environment == RuntimeEnvironment.PRODUCTION || environment == RuntimeEnvironment.TEST) {
+                    default = if (
+                        environment == RuntimeEnvironment.PRODUCTION ||
+                        environment == RuntimeEnvironment.TEST
+                    ) {
                         ""
                     } else {
                         "redis://localhost:6379"

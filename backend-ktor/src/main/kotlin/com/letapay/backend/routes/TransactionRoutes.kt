@@ -10,12 +10,12 @@
 package com.letapay.backend.routes
 
 import com.letapay.app.core.model.PaginatedRequest
+import com.letapay.backend.blockchain.SupportedChainRegistry
+import com.letapay.backend.blockchain.TransactionOperation
 import com.letapay.backend.error.InvalidRequestError
 import com.letapay.backend.error.InvalidTxHashError
 import com.letapay.backend.error.MissingIdempotencyKeyError
 import com.letapay.backend.error.TransactionExecutionUnavailableError
-import com.letapay.backend.blockchain.SupportedChainRegistry
-import com.letapay.backend.blockchain.TransactionOperation
 import com.letapay.backend.middleware.enforceWalletRateLimit
 import com.letapay.backend.middleware.killSwitchGuard
 import com.letapay.backend.model.transaction.BuildRequest
@@ -83,10 +83,7 @@ private fun Route.configureBuildRoute(
         call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
         if (call.request.headers["Idempotency-Key"].isNullOrBlank()) throw MissingIdempotencyKeyError()
         val request = call.receive<BuildRequest>()
-        val chainHeader = call.request.headers["X-Chain-Id"]
-            ?: throw InvalidRequestError("X-Chain-Id header is required.")
-        val chainId = chainHeader.toLongOrNull()?.takeIf { it > 0 }
-            ?: throw InvalidRequestError("X-Chain-Id must be a positive integer.")
+        val chainId = call.requirePositiveChainId()
         chainRegistry.requireCapability(chainId, TransactionOperation.TRANSFER)
         call.respond(
             transactionCommandService.build(
@@ -96,6 +93,13 @@ private fun Route.configureBuildRoute(
             ),
         )
     }
+}
+
+private fun io.ktor.server.application.ApplicationCall.requirePositiveChainId(): Long {
+    val chainHeader = request.headers["X-Chain-Id"]
+        ?: throw InvalidRequestError("X-Chain-Id header is required.")
+    return chainHeader.toLongOrNull()?.takeIf { it > 0 }
+        ?: throw InvalidRequestError("X-Chain-Id must be a positive integer.")
 }
 
 private fun Route.configureSendRoute(

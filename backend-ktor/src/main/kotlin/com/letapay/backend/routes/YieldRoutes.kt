@@ -2,8 +2,10 @@
  * Copyright 2026 Mifos Initiative
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
- * License, v. 2.0. If a copy of this Source Code Form is not distributed with this
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * See See https://github.com/openMF/kmp-project-template/blob/main/LICENSE
  */
 package com.letapay.backend.routes
 
@@ -34,29 +36,42 @@ fun Route.configureYieldRoutes() {
                 call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
                 val chainParam = call.request.queryParameters["chain"]
                 val chain = chainParam?.toLongOrNull()
-                    ?: chainParam?.let { throw com.letapay.backend.error.InvalidRequestError("chain must be a valid numeric chain id.") }
+                    ?: chainParam?.let {
+                        throw com.letapay.backend.error.InvalidRequestError(
+                            "chain must be a valid numeric chain id.",
+                        )
+                    }
                 call.respond(yieldService.getOpportunities(chain))
             }
 
             post("/stake") {
-                call.killSwitchGuard()
-                val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
-                throw TransactionExecutionUnavailableError()
+                call.rejectUnavailableYieldMutation(rateLimiter)
             }
 
             post("/unstake") {
-                call.killSwitchGuard()
-                val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
-                throw TransactionExecutionUnavailableError()
+                call.rejectUnavailableYieldMutation(rateLimiter)
             }
 
             get("/positions") {
-                val principal = requireNotNull(call.principal<WalletPrincipal>())
-                call.enforceWalletRateLimit(rateLimiter, principal.walletAddress)
-                throw TransactionExecutionUnavailableError()
+                call.rejectUnavailableYieldPositions(rateLimiter)
             }
         }
     }
+}
+
+private suspend fun io.ktor.server.application.ApplicationCall.rejectUnavailableYieldMutation(
+    rateLimiter: RateLimiterService,
+): Nothing {
+    killSwitchGuard()
+    val principal = requireNotNull(principal<WalletPrincipal>())
+    enforceWalletRateLimit(rateLimiter, principal.walletAddress)
+    throw TransactionExecutionUnavailableError()
+}
+
+private suspend fun io.ktor.server.application.ApplicationCall.rejectUnavailableYieldPositions(
+    rateLimiter: RateLimiterService,
+): Nothing {
+    val principal = requireNotNull(principal<WalletPrincipal>())
+    enforceWalletRateLimit(rateLimiter, principal.walletAddress)
+    throw TransactionExecutionUnavailableError()
 }
