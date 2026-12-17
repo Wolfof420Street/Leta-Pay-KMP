@@ -75,6 +75,9 @@ Create `.env` in repository root:
 # Compose service ports (bound to loopback)
 BACKEND_PORT=8080
 WEB_PORT=8081
+# Exact source address observed by Ktor for the trusted host reverse proxy.
+# Leave empty until the Docker network/proxy peer address has been verified.
+TRUSTED_PROXY_IPS=
 
 # Database
 POSTGRES_DB=letapay
@@ -164,7 +167,10 @@ letapay.example.com {
 }
 
 api.letapay.example.com {
-  reverse_proxy 127.0.0.1:8080
+  reverse_proxy 127.0.0.1:8080 {
+    header_up X-Real-IP {remote_host}
+    header_up X-Forwarded-For {remote_host}
+  }
 }
 ```
 
@@ -193,7 +199,7 @@ server {
         proxy_pass http://127.0.0.1:8081;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
@@ -206,7 +212,7 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
@@ -233,7 +239,9 @@ docker compose -f docker-compose.prod.yml up -d
 
 ## 9. Operations Notes
 
-- Sidecar is internal-only; do not expose port `3100` publicly.
-- Use `KILL_SWITCH_VALUE_MOVES=true` for emergency transaction stop.
-- Backup `postgres_data` volume regularly.
-- Re-run web distribution build after any KMP web UI change.
+- **Firewall & network isolation**: Allow only `22/tcp`, `80/tcp`, and `443/tcp` in the VPS firewall (`ufw`). `ktor-backend` (`8080`), `web-frontend` (`8081`), `prometheus` (`9090`), and `grafana` (`3000`) bind strictly to `127.0.0.1`. `postgres`, `redis`, and `agentkit-sidecar` (`3100`) have no published host ports and are reachable only on the internal `letapay-internal` Docker network.
+- **Trusted proxy IP**: Ktor only trusts `X-Real-IP` when the TCP peer matches `TRUSTED_PROXY_IPS`. Verify the exact source IP seen by `ktor-backend` from the host reverse proxy (`127.0.0.1` or the Docker bridge gateway) before setting `TRUSTED_PROXY_IPS`.
+- **Restart & lifecycle**: All services use `restart: unless-stopped` with container health checks (`postgres`, `redis`, `agentkit-sidecar`, `ktor-backend`, `web-frontend`). Background workers (`ConfirmationWatcher`) start on Ktor `ApplicationStarted` and cancel cleanly on `ApplicationStopping`.
+- **Emergency stop**: Use `KILL_SWITCH_VALUE_MOVES=true` for emergency transaction stop.
+- **Backup & recovery**: Schedule encrypted daily `pg_dump` backups of `postgres_data` to off-host storage and periodically test restore into an isolated database before relying on backups.
+- **Web assets**: Re-run `:cmp-web:jsBrowserDistribution` after any KMP web UI change.

@@ -78,19 +78,55 @@ suspend fun ApplicationCall.enforcePublicPriceRateLimit(rateLimiter: RateLimiter
     rateLimiter.enforce("price:ip:$ip:daily", limit = 1_000, windowMs = 86_400_000)
 }
 
-/** Fly Proxy overwrites Fly-Client-IP on incoming HTTP service requests. */
-private fun ApplicationCall.clientIpAddress(): String =
-    request.headers["Fly-Client-IP"]?.normalizeIpAddress()
-        ?: request.local.remoteHost.normalizeIpAddress()
-        ?: "unknown-ip"
-
-private fun String.normalizeIpAddress(): String? {
-    val value = trim()
-    if (value.isEmpty() || '%' in value) return null
-    val isIpv4 = value.matches(Regex("^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$"))
-    if (!isIpv4 && ':' !in value) return null
-    return runCatching { InetAddress.getByName(value).hostAddress }.getOrNull()
+/** Only an explicitly trusted reverse proxy may supply the client address. */
+private fun ApplicationCall.clientIpAddress(): String {
+    val trustedProxyIps = application.environment.config.propertyOrNull("trustedProxies.ips")
+        ?.getString()
+        ?.split(',')
+        ?.mapNotNull(String::toIpAddress)
+        ?.toSet()
+        .orEmpty()
+    return resolveClientIpAddress(
+        peerAddress = request.local.remoteHost.toIpAddress(),
+        forwardedAddress = request.headers["X-Real-IP"],
+        trustedProxyIps = trustedProxyIps,
+    )
 }
+
+internal fun resolveClientIpAddress(
+    peerAddress: InetAddress?,
+    forwardedAddress: String?,
+    trustedProxyIps: Set<InetAddress>,
+): String {
+    return when {
+        peerAddress == null -> "unknown-ip"
+        peerAddress !in trustedProxyIps -> peerAddress.hostAddress
+        else -> forwardedAddress?.toIpAddress()?.hostAddress ?: peerAddress.hostAddress
+    }
+}
+
+private fun String.toIpAddress(): InetAddress? {
+    val value = trim()
+    val isValidLiteral = value.isValidIpv4Literal() || value.isValidIpv6Literal()
+    return value.takeIf { isValidLiteral }
+        ?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
+}
+
+private fun String.isValidIpv4Literal(): Boolean {
+    val parts = takeIf { isNotEmpty() && '%' !in this }?.split('.')
+    return parts != null && parts.size == 4 && parts.all { part ->
+        part.length in 1..3 &&
+            part.all(Char::isDigit) &&
+            (part.length == 1 || !part.startsWith('0')) &&
+            part.toIntOrNull()?.let { it in 0..255 } == true
+    }
+}
+
+private fun String.isValidIpv6Literal(): Boolean =
+    isNotEmpty() &&
+        '%' !in this &&
+        ':' in this &&
+        all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
 
 private fun sha256HexPrefix(value: String): String {
     val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
