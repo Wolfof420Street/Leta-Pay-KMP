@@ -18,24 +18,22 @@ register's corresponding CBR-IDs where they differ.
 
 | Task | Status | Evidence / remaining work |
 | --- | --- | --- |
-| 1.1 Credential hygiene (F-01) | BLOCKED | Sensitive files are absent from the current index and match ignore rules. Redacted Gitleaks scans found 27 working-tree and 81 history matches across 28 commits. Private-key/config artifacts and environment values require owner classification; rotate confirmed live credentials and coordinate history sanitization. Templates and test/doc samples are separated as fixtures. No values were printed or rotated. |
+| 1.1 Credential hygiene (F-01) | PARTIAL (history pending) | Revoked local key/service-account files removed from working tree and ignored by `.gitignore`. Redacted Gitleaks working-tree scan has 5 fixture-only matches (`EnvLoaderTest.kt`, `docs/API_REFERENCE.md`). Git history still has 85 matches across 48 commits; history rewrite requires explicit owner approval. |
 | 1.2 Refresh rotation (F-02) | PASS | Removed the incorrect family-wide revoked-row check; sequential refresh and reuse revocation tests pass. Full suite passed on final rerun. |
-| 1.3 Rate limiting (F-03–F-05) | BLOCKED for production verification | Removed shared `global:all`; added per-wallet and per-IP minute/daily AI limits plus per-IP minute/daily public-price limits. Tests prove wallet isolation, XFF resistance, IP bucket distinction, and price throttling. Actual Fly header overwrite, direct private origin access, and multi-Machine shared Redis require staging verification. |
+| 1.3 Rate limiting (F-03–F-05) | BLOCKED for VPS verification | Removed shared `global:all`; added per-wallet and per-IP minute/daily AI limits plus per-IP minute/daily public-price limits. `RateLimitPlugin` trusts `X-Real-IP` only from `TRUSTED_PROXY_IPS` (`InetAddress`), with strict IPv4/IPv6 literal validation. Live VPS Nginx/Caddy proxy verification remains externally blocked. |
 | 1.4 Fabricated financial activity (F-07) | PASS for current code | Removed scheduled fabricated growth and positions remain `PendingStake` without chain evidence. New deterministic H2 service test verifies status/principal/rewards across repeated reads. No reconciliation method or worker remains; repeated reconciliation is not applicable until introduced. |
 | 1.5 Operational endpoints (F-08) | PASS | `/metrics` requires a session; `/openapi` documents route methods, auth, responses, and disabled execution. Focused tests pass. |
 | 1.6 Request size enforcement (F-10) | PASS | Streaming receive transform enforces 64 KB independent of `Content-Length`; oversized missing-length request test passes. |
 
-Latest verification: focused yield/IP tests PASS (4 tests); full backend suite
-PASS (125 tests, 13 skipped, 0 failures/errors). PostgreSQL destructive tests
-(12) and the disposable Redis test (1) skipped because required opt-in test
-infrastructure is unavailable. Detekt FAIL (107 weighted findings): 72 style,
-13 test/assertion idiom, and 22 maintainability findings; no configured
-no dedicated security rule is configured; manual review corrected BigDecimal
-price validation. Spotless
-FAILs across many backend Kotlin files, including generated `bin/main` content.
-`:backend-ktor:build` fails at Detekt; `:backend-ktor:assemble` fails on duplicate
-`common-desktop` JAR entries in `distTar`/`distZip`; Docker-targeted
-`:backend-ktor:buildFatJar` passes. Phase 1 remains PARTIAL.
+Latest verification: full backend suite PASS (`132` total: `119` passed,
+`13` skipped, `0` failures/errors). PostgreSQL 16 destructive tests (12) and
+the disposable Redis test (1) skipped because Docker daemon access is denied in
+this environment. `:backend-ktor:detekt` PASS (**0** weighted issues, down from
+83 at handoff / 107 earlier); `:backend-ktor:spotlessCheck` PASS;
+`:backend-ktor:assemble` (`distTar`/`distZip`) PASS (desktop JAR collision
+fixed via `core-base-` prefix); `:backend-ktor:buildFatJar` PASS. Root project
+build remains blocked by missing Android SDK (`ANDROID_HOME`/`ANDROID_SDK_ROOT`
+unset). Phase 1 remains PARTIAL.
 
 The production proxy and credential-owner procedures are documented in
 `PHASE_1_SECURITY_HARDENING.md`. No Phase 2 work has started.

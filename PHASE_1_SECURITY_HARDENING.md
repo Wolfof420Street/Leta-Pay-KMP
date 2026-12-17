@@ -26,11 +26,14 @@ across repeated reads.
   revokes the family.
 - **F-03 (PASS):** Removed the shared
   `global:all` limiter bucket.
-- **F-04 (BLOCKED for production verification):** Rate-limit keys use Fly's
-  edge-provided `Fly-Client-IP`; `X-Forwarded-For` remains ignored. Local tests
-  verify spoofed XFF cannot rotate a bucket and that distinct Fly IP values
-  produce distinct buckets. These tests cannot prove Fly overwrites the header
-  or that the origin is inaccessible directly; staging verification is required.
+- **F-04 (BLOCKED for production verification):** Rate-limit keys use
+  `X-Real-IP` only when the TCP peer (`request.local.remoteHost`) is an
+  explicitly configured `InetAddress` in `TRUSTED_PROXY_IPS` (`trustedProxies.ips`);
+  `X-Forwarded-For` remains ignored. Local tests (`TrustedProxyAddressTest`,
+  `PriceRoutesTest`, `AuthRoutesTest`) verify spoofed XFF and untrusted peers
+  cannot rotate buckets, IPv4/IPv6 canonicalization works, and invalid literals
+  fall back to the peer IP without DNS lookups. Live VPS reverse-proxy
+  verification is still required.
 - **F-05 (PASS):** AI calls have per-wallet and
   per-IP minute and daily budgets on parsing, planning, and both streaming
   routes. Public prices now have per-IP minute and daily budgets.
@@ -54,6 +57,9 @@ that register; they are tracked here only where they overlap the supplied Phase
 
 ## 3. Files created
 
+- `backend-ktor/src/main/kotlin/com/letapay/backend/db/ExistingV1SchemaValidator.kt`
+- `backend-ktor/src/test/kotlin/com/letapay/backend/db/ExistingV1SchemaValidatorTest.kt`
+- `backend-ktor/src/test/kotlin/com/letapay/backend/middleware/TrustedProxyAddressTest.kt`
 - `PRODUCTION_IMPLEMENTATION_TRACKER.md`
 - `PHASE_1_SECURITY_HARDENING.md`
 - `backend-ktor/src/test/kotlin/com/letapay/backend/service/YieldServiceHardeningTest.kt`
@@ -112,43 +118,53 @@ credential-bearing files under `secrets_demo/`. Local copies remain present.
 
 ## 7. Tests executed and build results
 
-- Baseline: `./gradlew --offline --no-daemon :backend-ktor:test` — **PASS**
-  (BUILD SUCCESSFUL; 146 actionable tasks).
-- Post-change focused run: `./gradlew --offline --no-daemon :backend-ktor:test
-  --tests 'com.letapay.backend.service.RefreshTokenHardeningTest' --tests
-  'com.letapay.backend.ApplicationTest'` — **PASS** (BUILD SUCCESSFUL; 146
-  actionable tasks).
-- Focused hardening tests: `./gradlew --offline --no-daemon :backend-ktor:test
-  --tests 'com.letapay.backend.service.YieldServiceHardeningTest' --tests
-  'com.letapay.backend.PriceRoutesTest'` — **PASS** (4 tests).
-- Final full backend suite: `./gradlew --offline --no-daemon :backend-ktor:test`
-  — **PASS** (125 tests, 13 skipped, 0 failures/errors).
-- Detekt: `./gradlew --offline --no-daemon :backend-ktor:detekt` — **FAIL**
-  (107 weighted issues / 107 findings in XML). Categories: 72 line-length style
-  findings; 13 `UseCheckOrError` findings (mostly defensive test assertions);
-  22 maintainability findings covering complexity, nesting, method/class size,
-  return/throw counts, and one complex condition. Detekt has no dedicated
-  security rules enabled, so its output is not evidence that the code has no
-  security defects. Manual review found a floating-point price validation and
-  replaced it with `BigDecimal`; the `InstanceOfCheckForException` finding was
-  removed with a redundant timeout check, and an unused schema property was
-  removed. Remaining findings are style/maintainability or test idiom issues;
-  no unsafe behavior was identified in them. Broad decomposition/formatting is
-  deferred to avoid unrelated rewrites. Detekt is not green.
-- Formatting: `./gradlew --offline --no-daemon :backend-ktor:spotlessCheck` —
-  **FAIL** across many backend Kotlin files, including generated `bin/main`
-  content and source files. The global formatter was not applied because it
-  would rewrite dozens of files outside this batch.
-- Build: `./gradlew --offline --no-daemon :backend-ktor:build` — **FAIL** at
-  Detekt. `:backend-ktor:assemble` also **FAILS** because `distTar`/`distZip`
-  see duplicate `common-desktop` JAR entries. Docker-targeted
-  `:backend-ktor:buildFatJar` — **PASS** (BUILD SUCCESSFUL).
-- PostgreSQL integration: 12 destructive PostgreSQL 16 tests were skipped
-  because `PG_TEST_ALLOW_DESTRUCTIVE=true`, `PG_TEST_URL`, and a disposable
-  `PG_TEST_CREATED_DB` were not provided. The test suite intentionally refuses
-  to run without that guarded environment. One Redis integration test was
-  skipped because its explicit disposable Redis URL was not configured. Local
-  H2-backed unit/integration tests did execute.
+### Current verified baseline & post-fix results
+
+- **Starting state (verified):** Branch `codex/phase-1-security-hardening` at
+  `073cb17` with uncommitted edits; Detekt failed with **83 weighted issues**
+  (14 complexity/nesting/throws/return-count/jump findings + 69 `MaxLineLength`);
+  `:backend-ktor:spotlessCheck`, `:backend-ktor:assemble`, and
+  `:backend-ktor:buildFatJar` passed.
+- **Fixes applied during continuation:**
+  - Fixed `SchemaTableName` in `ExistingV1SchemaValidator.kt` from a regular
+    `class` (which broke `Set` equality in `validateTableSet`) to a `data class`
+    and added unit tests in `ExistingV1SchemaValidatorTest.kt`.
+  - Hardened `isValidIpv4Literal` / `isValidIpv6Literal` in `RateLimitPlugin.kt`
+    to reject out-of-range octets and non-hex IPv6 strings before `InetAddress.getByName`,
+    and added IPv6/invalid-literal tests in `TrustedProxyAddressTest.kt`.
+  - Moved `TRUSTED_PROXY_IPS` in `docker-compose.prod.yml` from `agentkit-sidecar`
+    to `ktor-backend`, and documented VPS firewall, proxy, worker lifecycle, and
+    backup/recovery expectations in `deployment.md`.
+  - Resolved all **83 Detekt findings** to **0** without disabling rules or
+    weakening error handling (`MigrationRunner`, `ExistingV1SchemaValidator`,
+    `CoinbaseService`, `Routing`, `DependencyInjection`, `AuthService`,
+    `RateLimiterService`, `Monitoring`, `EnvLoader`, `YieldRoutes`, `SwapRoutes`,
+    `TransactionRoutes`, `RateLimitPlugin`, and test files).
+- **Final verified suite (`./gradlew --offline --no-daemon :backend-ktor:test --rerun-tasks :backend-ktor:detekt :backend-ktor:spotlessCheck :backend-ktor:assemble :backend-ktor:buildFatJar`):**
+  - `:backend-ktor:test` — **PASS** (**132 total**: **119 passed**, **13 skipped**, **0 failures/errors**).
+    Note: an earlier run hit one transient failure on
+    `AuthRoutesTest.reuse of rotated refresh token revokes the active token family`;
+    both isolated `AuthRoutesTest` and the final full `--rerun-tasks` suite passed.
+  - `:backend-ktor:detekt` — **PASS** (**0** weighted issues; down from 83 at handoff / 107 earlier).
+  - `:backend-ktor:spotlessCheck` — **PASS**.
+  - `:backend-ktor:assemble` (`distTar`, `distZip`) — **PASS** (desktop JAR collision
+    between `:core:common` and `:core-base:common` resolved by `core-base-` prefix
+    in `KMPCoreBaseLibraryConventionPlugin.kt`).
+  - `:backend-ktor:buildFatJar` — **PASS**.
+- **CodeScene review:** CodeScene CLI/MCP was unavailable in this session;
+  earlier reported work improved `ExistingV1SchemaValidator` CodeScene health
+  from 6.95 to 9.38, and this batch completed targeted complexity/nesting
+  reductions across `MigrationRunner`, `CoinbaseService`, `DependencyInjection`,
+  `Routing`, and `RateLimiterService`.
+- **Environmental blockers (externally blocked):**
+  - **PostgreSQL 16 & Redis integration (13 skipped tests):** Docker daemon is
+    unavailable/denied in this environment, so 12 guarded tests in
+    `MigrationRunnerPostgresTest` and 1 guarded test in `EnvLoaderTest` were skipped.
+    Run on a host with Docker/disposable services via:
+    `PG_TEST_ALLOW_DESTRUCTIVE=true PG_TEST_URL=jdbc:postgresql://127.0.0.1:54329/<db> PG_TEST_CREATED_DB=<db> REDIS_TEST_ALLOW_INTEGRATION=true REDIS_TEST_URL=redis://127.0.0.1:6379 ./gradlew --no-daemon :backend-ktor:test --tests 'com.letapay.backend.db.MigrationRunnerPostgresTest' --tests 'com.letapay.backend.config.EnvLoaderTest'`
+  - **Root project / Android build:** `ANDROID_HOME` and `ANDROID_SDK_ROOT` are
+    unset and `local.properties` is missing. Verify on an Android-configured host
+    with `./gradlew --no-daemon check`.
 
 ## 8. Security implications
 
@@ -174,13 +190,17 @@ credentials were rotated and no history was rewritten.
   are sample idempotency tokens. The match on `JwtKeyProviderImpl.kt` is the
   PEM parser's marker string; that source generates a random development key
   pair and contains no embedded private-key PEM.
-- Redacted Gitleaks scans reported 27 working-tree matches (including duplicate
-  generated files and the ignored local key files) and 81 history matches across
-  28 commits. History matches include Firebase/GCP key candidates, the APNs and
-  Apple key files, the CI private key, source/test examples, and documentation
-  samples. These are scanner detections, not proof that each value remains
-  active. Given the repository's GitHub location, treat potentially live
-  credentials in history as exposed to repository readers until confirmed.
+- Redacted Gitleaks scans on the current working tree (`gitleaks dir . --redact`)
+  reported **5** matches: 4 in `EnvLoaderTest.kt` (source + `bin/test` copy) and
+  1 in `docs/API_REFERENCE.md` — all confirmed test/documentation fixtures.
+  Revoked local private keys and service-account files are absent from the
+  working tree and ignored by `.gitignore`.
+- Redacted Gitleaks scans on Git history (`gitleaks git . --redact`) reported
+  **85** matches across **48** commits (including `cmp-android/google-services.json`,
+  `secrets_demo/` keys, `core/network/.../AppConfig.kt`, `JwtKeyProviderImpl.kt`
+  PEM marker, `EnvLoaderTest.kt`, and `docs/API_REFERENCE.md`). **Historical Git
+  cleanup has NOT been performed** and requires explicit repository-owner
+  authorization before any history rewrite or force-push.
 - `git ls-files` confirms the sensitive paths are not tracked at HEAD; the
   preserved local copies match `.gitignore`. Ordinary `git add` skips them.
   `git add -f` can override ignore rules. No Gitleaks pre-commit/CI enforcement
@@ -217,7 +237,7 @@ credentials were rotated and no history was rewritten.
 
 | Criterion | Status |
 | --- | --- |
-| Secret-like files are appropriately handled | BLOCKED (owner must classify and rotate potentially live values; history cleanup follows) |
+| Secret-like files are appropriately handled | PARTIAL (working tree clean: 5 fixture-only Gitleaks matches; 85 matches across 48 commits remain in Git history pending owner-authorized rewrite) |
 | Refresh rotation supports multiple sequential requests | PASS (focused regression test) |
 | Genuine token reuse is detected | PASS (focused regression test) |
 | Rate limits are isolated between users | PASS (AI wallet-isolation route test) |
@@ -225,37 +245,25 @@ credentials were rotated and no history was rewritten.
 | No artificial staking growth remains | PASS for current code; no reconciliation worker/method exists |
 | Sensitive operational endpoints are protected | PASS (`/metrics` authentication and OpenAPI tests) |
 | Request-size limits cannot be bypassed through chunked transfer | PASS (oversized body without declared length rejected) |
-| Relevant automated tests pass | PARTIAL (125 pass, 13 skipped, 0 failures/errors; PostgreSQL and Redis integration gates remain environment-dependent) |
-| Production proxy behavior verified | BLOCKED (staging/infrastructure access required) |
-| Security/correctness static-analysis findings resolved | PASS for reviewed Detekt findings (no security rules configured); financial amount validation was corrected; remaining findings are documented style/maintainability/test idiom |
+| Relevant automated tests pass | PARTIAL (119 pass, 13 skipped, 0 failures/errors; PostgreSQL 16 and Redis integration tests externally blocked by missing Docker daemon) |
+| Production proxy behavior verified | BLOCKED (live VPS staging verification required) |
+| Security/correctness static-analysis findings resolved | PASS (`:backend-ktor:detekt` 0 issues; `:backend-ktor:spotlessCheck` PASS) |
 | No critical Phase 1 issues remain | BLOCKED (credential owner and production proxy gates remain) |
 
 ## 11. Required external gates
 
-1. Credential owner classifies each item above, checks provider activity and
-   access logs, rotates/revokes every confirmed live value, updates deployment
-   secret stores, and coordinates history sanitization. No history rewrite is
-   authorized or performed by this work.
-2. Deploy the branch to isolated Fly staging with at least two app Machines and
-   shared Redis. From two independent external client IPs, exercise the public
+1. Credential owner authorizes and coordinates Git history sanitization for the
+   48 commits flagged by Gitleaks, then coordinates fresh clones across
+   collaborators.
+2. Deploy the branch to the target Linux VPS (`docker-compose.prod.yml` behind
+   Nginx or Caddy TLS) with `TRUSTED_PROXY_IPS` set to the verified reverse-proxy
+   peer address. From two independent external client IPs, exercise the public
    price limit; one IP must hit 429 while the other remains allowed. Repeat with
-   changing `X-Forwarded-For` and `Fly-Client-IP` headers from one source; the
-   observed bucket must continue to follow that source's real IP. Repeat across
-   both Machines to verify shared buckets.
-3. From an authorized test Machine in the same Fly organization, attempt a
-   direct connection to the app's private address while forging
-   `Fly-Client-IP`. Confirm the application cannot be reached directly, or
-   restrict private networking to an approved subnet/proxy before rollout.
-   [Fly support guidance](https://community.fly.io/t/security-guidance-verifying-fly-proxy-socket-peers-and-forwarded-headers/28891)
-   says the edge overwrites `Fly-Client-IP` for HTTP service requests, but
-   private Machine networking can bypass the proxy.
-4. Run the guarded PostgreSQL 16 migration suite against a newly created,
-   disposable database with `PG_TEST_ALLOW_DESTRUCTIVE=true` and matching
-   `PG_TEST_URL`/`PG_TEST_CREATED_DB`; run the disposable Redis test with its
-   documented integration URL.
-5. Correct Spotless target exclusions for generated `bin` output and schedule
-   the remaining source formatting cleanup. Review/fix the remaining Detekt
-   maintainability findings in a separate scoped batch.
+   spoofed `X-Forwarded-For` / `X-Real-IP` headers from one source and verify
+   direct connections to `127.0.0.1:8080` cannot spoof `X-Real-IP`.
+3. Run the guarded PostgreSQL 16 migration suite and disposable Redis test in an
+   environment with Docker/disposable services.
+4. Run `./gradlew --no-daemon check` on a machine with Android SDK configured.
 
 Phase 1 remains **PARTIAL** until externally dependent credential and proxy
 gates are evidenced. Do not begin Phase 2.
