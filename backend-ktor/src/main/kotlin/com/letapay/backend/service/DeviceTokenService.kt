@@ -9,6 +9,7 @@
  */
 package com.letapay.backend.service
 
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.db.DeviceTokens
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
@@ -41,19 +42,20 @@ interface DeviceTokenService {
 
 class DatabaseDeviceTokenService : DeviceTokenService {
     override suspend fun upsert(walletAddress: String, fcmToken: String, platform: String) {
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
         val normalizedPlatform = platform.lowercase()
         val now = System.currentTimeMillis()
         newSuspendedTransaction(Dispatchers.IO) {
             // Fix: deactivate older tokens first so only one active token survives per wallet+platform.
             DeviceTokens.update({
-                (DeviceTokens.walletAddress eq walletAddress) and (DeviceTokens.platform eq normalizedPlatform)
+                (DeviceTokens.walletAddress eq canonicalWallet) and (DeviceTokens.platform eq normalizedPlatform)
             }) {
                 it[active] = false
                 it[updatedAt] = now
             }
             DeviceTokens.insert {
                 it[id] = UUID.randomUUID().toString()
-                it[DeviceTokens.walletAddress] = walletAddress
+                it[DeviceTokens.walletAddress] = canonicalWallet
                 it[DeviceTokens.fcmToken] = fcmToken
                 it[DeviceTokens.platform] = normalizedPlatform
                 it[updatedAt] = now
@@ -63,9 +65,10 @@ class DatabaseDeviceTokenService : DeviceTokenService {
     }
 
     override suspend fun deactivate(walletAddress: String, fcmToken: String) {
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
         newSuspendedTransaction(Dispatchers.IO) {
             DeviceTokens.update({
-                (DeviceTokens.walletAddress eq walletAddress) and (DeviceTokens.fcmToken eq fcmToken)
+                (DeviceTokens.walletAddress eq canonicalWallet) and (DeviceTokens.fcmToken eq fcmToken)
             }) {
                 it[active] = false
                 it[updatedAt] = System.currentTimeMillis()
@@ -84,19 +87,21 @@ class DatabaseDeviceTokenService : DeviceTokenService {
 
     override suspend fun activeTokens(walletAddress: String): List<DeviceTokenRecord> =
         newSuspendedTransaction(Dispatchers.IO) {
+            val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
             DeviceTokens.selectAll()
-                .where { (DeviceTokens.walletAddress eq walletAddress) and (DeviceTokens.active eq true) }
+                .where { (DeviceTokens.walletAddress eq canonicalWallet) and (DeviceTokens.active eq true) }
                 .map(::toRecord)
         }
 
     override suspend fun records(walletAddress: String, platform: String?): List<DeviceTokenRecord> =
         newSuspendedTransaction(Dispatchers.IO) {
+            val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
             DeviceTokens.selectAll()
                 .where {
                     if (platform == null) {
-                        DeviceTokens.walletAddress eq walletAddress
+                        DeviceTokens.walletAddress eq canonicalWallet
                     } else {
-                        (DeviceTokens.walletAddress eq walletAddress) and
+                        (DeviceTokens.walletAddress eq canonicalWallet) and
                             (DeviceTokens.platform eq platform.lowercase())
                     }
                 }

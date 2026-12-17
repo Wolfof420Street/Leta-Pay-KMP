@@ -9,18 +9,20 @@
  */
 package com.letapay.backend.security
 
+import com.letapay.app.core.model.blockchain.WalletAddress
 import java.util.concurrent.ConcurrentHashMap
 
 object SessionBootstrapRegistry {
     private val pending = ConcurrentHashMap<String, String>()
 
     fun register(sessionId: String, walletAddress: String) {
-        pending[sessionId] = walletAddress
+        pending[sessionId] = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
     }
 
     fun consume(sessionId: String, walletAddress: String): Boolean {
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
         val expected = pending[sessionId]
-        return if (expected != null && expected.equals(walletAddress, ignoreCase = true)) {
+        return if (expected != null && expected == canonicalWallet) {
             pending.remove(sessionId, expected)
         } else {
             false

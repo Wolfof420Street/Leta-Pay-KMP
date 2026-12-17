@@ -11,10 +11,12 @@ package com.letapay.backend.service
 
 import com.letapay.app.core.domain.SiweConfig
 import com.letapay.app.core.domain.SiweMessageValidator
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.config.AppConfig
 import com.letapay.backend.db.Nonces
 import com.letapay.backend.db.Sessions
 import com.letapay.backend.error.InvalidRefreshTokenError
+import com.letapay.backend.error.InvalidRequestError
 import com.letapay.backend.error.InvalidWalletSignatureError
 import com.letapay.backend.error.NonceAlreadyUsedError
 import com.letapay.backend.error.NonceExpiredError
@@ -29,6 +31,7 @@ import com.letapay.backend.security.JwtTokenService
 import de.mkammerer.argon2.Argon2Factory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insert
@@ -65,6 +68,8 @@ class DefaultAuthService(
     private suspend fun <T> db(block: suspend () -> T): T = newSuspendedTransaction(Dispatchers.IO) { block() }
 
     override suspend fun generateNonce(walletAddress: String): GeneratedNonce {
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress)
+            ?: throw InvalidRequestError("Invalid wallet address.")
         val nonce = UUID.randomUUID().toString()
         val expiresAt = System.currentTimeMillis() + FIVE_MINUTES_MS
 
@@ -72,7 +77,7 @@ class DefaultAuthService(
             // Fix: persist nonce expiry with a nullable usedAt flag so replay checks have durable state.
             Nonces.insert {
                 it[Nonces.nonce] = nonce
-                it[Nonces.walletAddress] = walletAddress
+                it[Nonces.walletAddress] = canonicalWallet
                 it[Nonces.expiresAt] = expiresAt
                 it[usedAt] = null
             }
@@ -82,8 +87,14 @@ class DefaultAuthService(
     }
 
     override suspend fun verify(request: VerifyRequest): AuthTokens {
+        val canonicalRequestWallet = WalletAddress.normalizeOrNull(request.walletAddress)
+            ?: throw InvalidRequestError("Invalid wallet address.")
         val parsedMessage = siweValidator.parse(request.message).getOrNull()
-            ?: throw com.letapay.backend.error.InvalidRequestError("Invalid SIWE message format")
+            ?: throw InvalidRequestError("Invalid SIWE message format")
+        val canonicalSiweWallet = parsedMessage.canonicalAddress
+        if (canonicalRequestWallet != canonicalSiweWallet) {
+            throw InvalidRequestError("Wallet address does not match signed SIWE message.")
+        }
         val nonce = parsedMessage.nonce
         val now = System.currentTimeMillis()
 
@@ -102,12 +113,12 @@ class DefaultAuthService(
                     appDomain = config.appDomain,
                     appOrigin = config.appOrigin,
                 ),
-            ).getOrElse { throw com.letapay.backend.error.InvalidRequestError(it.message ?: "invalid_siwe") }
+            ).getOrElse { throw InvalidRequestError(it.message ?: "invalid_siwe") }
 
             // Fix: atomically consume the nonce inside the transaction before token issuance so replays lose the race.
             val updatedRows = Nonces.update({
                 (Nonces.nonce eq nonce) and
-                    (Nonces.walletAddress eq parsedMessage.address) and
+                    (Nonces.walletAddress eq canonicalSiweWallet) and
                     (Nonces.usedAt.isNull())
             }) {
                 it[usedAt] = now
@@ -116,13 +127,13 @@ class DefaultAuthService(
                 throw NonceAlreadyUsedError()
             }
 
-            if (!verifySignature(parsedMessage.address, request.message, request.signature)) {
+            if (!verifySignature(canonicalSiweWallet, request.message, request.signature)) {
                 throw InvalidWalletSignatureError()
             }
         }
 
         return issueTokens(
-            walletAddress = parsedMessage.address,
+            walletAddress = canonicalSiweWallet,
             familyId = UUID.randomUUID().toString(),
             deviceFingerprint = null,
         )
@@ -131,61 +142,97 @@ class DefaultAuthService(
     override suspend fun rotateRefreshToken(rawToken: String, deviceFingerprint: String?): AuthTokens {
         val (selector, rawSecret) = parseRefreshToken(rawToken)
 
-        // Perform the entire rotation + new token issuance atomically to avoid TOCTOU races.
-        val provisionalTokens = db {
-            val session = Sessions.selectAll()
+        // Step 1: Short read transaction to load candidate metadata without holding a DB connection during Argon2id.
+        val candidate = db {
+            Sessions.selectAll()
                 .where { Sessions.refreshTokenSelector eq selector }
                 .singleOrNull()
-                ?.takeIf { row -> verifyRefreshToken(rawSecret, row[Sessions.refreshTokenHash]) }
-                ?: throw InvalidRefreshTokenError()
+                ?.let { row ->
+                    CandidateRefreshSession(
+                        sessionId = row[Sessions.id],
+                        walletAddress = row[Sessions.walletAddress],
+                        familyId = row[Sessions.familyId],
+                        refreshTokenHash = row[Sessions.refreshTokenHash],
+                        deviceFingerprint = row[Sessions.deviceFingerprint],
+                        expiresAt = row[Sessions.expiresAt],
+                        revokedAt = row[Sessions.revokedAt],
+                    )
+                }
+        } ?: throw InvalidRefreshTokenError()
 
+        // Step 2: Run CPU/memory-heavy Argon2id verification and new token hashing outside any DB transaction.
+        val verifiedAndPrepared = withContext(Dispatchers.Default) {
+            if (!verifyRefreshToken(rawSecret, candidate.refreshTokenHash)) {
+                throw InvalidRefreshTokenError()
+            }
+
+            val newSessionId = UUID.randomUUID().toString()
+            val newRefreshSelector = UUID.randomUUID().toString()
+            val newRefreshSecret = UUID.randomUUID().toString()
+            val newRefreshToken = "$newRefreshSelector:$newRefreshSecret"
+            val sessionExpiresAt = Instant.now().plus(30, ChronoUnit.MINUTES)
+            val refreshExpiresAt = System.currentTimeMillis() + SEVEN_DAYS_MS
+            val newSessionToken = jwtTokenService.mintSessionToken(
+                candidate.walletAddress,
+                newSessionId,
+                sessionExpiresAt,
+            )
+            val newRefreshHash = hashRefreshToken(newRefreshSecret)
+
+            PreparedRotation(
+                sessionId = newSessionId,
+                refreshSelector = newRefreshSelector,
+                refreshToken = newRefreshToken,
+                refreshHash = newRefreshHash,
+                sessionToken = newSessionToken,
+                sessionExpiresAt = sessionExpiresAt.toEpochMilli(),
+                refreshExpiresAt = refreshExpiresAt,
+                resolvedDeviceFingerprint = deviceFingerprint ?: candidate.deviceFingerprint,
+            )
+        }
+
+        // Step 3: Short atomic CAS write transaction; concurrent reuse triggers family-wide revocation.
+        val provisionalTokens = db {
             val now = System.currentTimeMillis()
-            val familyId = session[Sessions.familyId]
-
-            val familyRows = Sessions.selectAll().where { Sessions.familyId eq familyId }.toList()
-            if (familyRows.any { it[Sessions.revokedAt] != null }) {
-                revokeFamily(familyId, now)
-                // Return normally so the family revocation commits before the
-                // public error is raised outside the database transaction.
+            val familyHasRevokedRow = Sessions.selectAll()
+                .where { (Sessions.familyId eq candidate.familyId) and Sessions.revokedAt.isNotNull() }
+                .any()
+            if (familyHasRevokedRow) {
+                revokeFamily(candidate.familyId, now)
                 return@db null
             }
 
-            if (session[Sessions.expiresAt] <= now) {
+            if (candidate.expiresAt <= now) {
                 throw RefreshTokenExpiredError()
             }
 
-            Sessions.update({ Sessions.id eq session[Sessions.id] }) {
+            val revokedCount = Sessions.update({
+                (Sessions.id eq candidate.sessionId) and Sessions.revokedAt.isNull()
+            }) {
                 it[revokedAt] = now
             }
-
-            val walletAddress = session[Sessions.walletAddress]
-            val resolvedDeviceFingerprint = deviceFingerprint ?: session[Sessions.deviceFingerprint]
-            val sessionId = UUID.randomUUID().toString()
-            val refreshSelector = UUID.randomUUID().toString()
-            val refreshSecret = UUID.randomUUID().toString()
-            val refreshToken = "$refreshSelector:$refreshSecret"
-            val sessionExpiresAt = Instant.now().plus(30, ChronoUnit.MINUTES)
-            val refreshExpiresAt = System.currentTimeMillis() + SEVEN_DAYS_MS
-            val sessionToken = jwtTokenService.mintSessionToken(walletAddress, sessionId, sessionExpiresAt)
-            val refreshHash = hashRefreshToken(refreshSecret)
+            if (revokedCount != 1) {
+                revokeFamily(candidate.familyId, now)
+                return@db null
+            }
 
             Sessions.insert {
-                it[id] = sessionId
-                it[Sessions.walletAddress] = walletAddress
-                it[Sessions.refreshTokenSelector] = refreshSelector
-                it[Sessions.refreshTokenHash] = refreshHash
-                it[Sessions.familyId] = familyId
-                it[Sessions.deviceFingerprint] = resolvedDeviceFingerprint
-                it[expiresAt] = refreshExpiresAt
+                it[id] = verifiedAndPrepared.sessionId
+                it[walletAddress] = candidate.walletAddress
+                it[refreshTokenSelector] = verifiedAndPrepared.refreshSelector
+                it[refreshTokenHash] = verifiedAndPrepared.refreshHash
+                it[familyId] = candidate.familyId
+                it[Sessions.deviceFingerprint] = verifiedAndPrepared.resolvedDeviceFingerprint
+                it[expiresAt] = verifiedAndPrepared.refreshExpiresAt
                 it[revokedAt] = null
             }
 
             ProvisionalTokens(
-                walletAddress = walletAddress,
-                sessionId = sessionId,
-                sessionToken = sessionToken,
-                refreshToken = refreshToken,
-                expiresAt = sessionExpiresAt.toEpochMilli(),
+                walletAddress = candidate.walletAddress,
+                sessionId = verifiedAndPrepared.sessionId,
+                sessionToken = verifiedAndPrepared.sessionToken,
+                refreshToken = verifiedAndPrepared.refreshToken,
+                expiresAt = verifiedAndPrepared.sessionExpiresAt,
             )
         } ?: throw TokenFamilyRevokedError()
 
@@ -283,14 +330,10 @@ class DefaultAuthService(
                 bytes.subList(32, 64).toByteArray(),
             )
             val recoveredKey = Sign.signedMessageHashToKey(msgHash, signatureData)
-            val recoveredAddress = Keys.toChecksumAddress(Keys.getAddress(recoveredKey))
+            val recoveredAddress = Keys.toChecksumAddress(Keys.getAddress(recoveredKey)).lowercase()
+            val expectedCanonical = WalletAddress.normalizeOrNull(walletAddress) ?: return false
 
-            recoveredAddress.equals(
-                // Compare normalized checksum forms directly; lowercasing the
-                // input first can hide mixed-case validation issues.
-                Keys.toChecksumAddress(walletAddress),
-                ignoreCase = true,
-            )
+            recoveredAddress == expectedCanonical
         } catch (_: Exception) {
             false
         }
@@ -309,6 +352,27 @@ class DefaultAuthService(
         private const val SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000L
     }
 }
+
+private data class CandidateRefreshSession(
+    val sessionId: String,
+    val walletAddress: String,
+    val familyId: String,
+    val refreshTokenHash: String,
+    val deviceFingerprint: String?,
+    val expiresAt: Long,
+    val revokedAt: Long?,
+)
+
+private data class PreparedRotation(
+    val sessionId: String,
+    val refreshSelector: String,
+    val refreshToken: String,
+    val refreshHash: String,
+    val sessionToken: String,
+    val sessionExpiresAt: Long,
+    val refreshExpiresAt: Long,
+    val resolvedDeviceFingerprint: String?,
+)
 
 private data class ProvisionalTokens(
     val walletAddress: String,

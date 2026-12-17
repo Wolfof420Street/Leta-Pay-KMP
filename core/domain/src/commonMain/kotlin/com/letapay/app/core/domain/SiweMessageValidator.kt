@@ -9,6 +9,7 @@
  */
 package com.letapay.app.core.domain
 
+import com.letapay.app.core.model.blockchain.WalletAddress
 import kotlin.time.Duration.Companion.minutes
 
 class SiweValidationException(
@@ -20,7 +21,9 @@ class SiweMessageValidator {
     fun parse(message: String): Result<SiweMessage> = try {
         val lines = message.lines()
         val domain = lines[0].substringBefore(" wants")
-        val address = lines[1]
+        val rawAddress = lines[1]
+        val canonicalAddress = WalletAddress.normalizeOrNull(rawAddress)
+            ?: throw Exception("Invalid wallet address")
         val uri = lines.find { it.startsWith("URI: ") }?.substringAfter("URI: ")
             ?: throw Exception("Missing URI")
         val version = lines.find { it.startsWith("Version: ") }?.substringAfter("Version: ")
@@ -36,12 +39,13 @@ class SiweMessageValidator {
         Result.success(
             SiweMessage(
                 domain = domain,
-                address = address,
+                address = rawAddress,
                 uri = uri,
                 version = version,
                 chainId = chainId,
                 nonce = nonce,
                 issuedAt = issuedAt,
+                canonicalAddress = canonicalAddress,
             ),
         )
     } catch (e: Exception) {

@@ -9,6 +9,7 @@
  */
 package com.letapay.backend.service
 
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.config.AppConfig
 import com.letapay.backend.error.AddressRejectedError
 import com.letapay.backend.model.transaction.BuildRequest
@@ -36,8 +37,9 @@ class DefaultTransactionCommandService(
             throw AddressRejectedError()
         }
         request.amount?.let { enforceTransactionLimit(it, appConfig) }
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
         val unsignedTx = transactionConstructionProvider.buildTransfer(
-            fromAddress = walletAddress,
+            fromAddress = canonicalWallet,
             toAddress = request.to,
             asset = request.asset ?: "ETH",
             amount = request.amount ?: "0",

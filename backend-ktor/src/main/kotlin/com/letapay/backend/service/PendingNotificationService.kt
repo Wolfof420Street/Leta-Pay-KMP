@@ -9,6 +9,7 @@
  */
 package com.letapay.backend.service
 
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.db.PendingNotifications
 import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.ResultRow
@@ -58,9 +59,10 @@ class DatabasePendingNotificationService : PendingNotificationService {
         watchUntil: Long,
     ) {
         newSuspendedTransaction(Dispatchers.IO) {
+            val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
             PendingNotifications.insert {
                 it[id] = UUID.randomUUID().toString()
-                it[PendingNotifications.walletAddress] = walletAddress
+                it[PendingNotifications.walletAddress] = canonicalWallet
                 it[PendingNotifications.txHash] = txHash
                 it[PendingNotifications.chain] = chain
                 it[PendingNotifications.asset] = asset

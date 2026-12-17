@@ -19,6 +19,7 @@ data class SiweMessage(
     val chainId: Int,
     val nonce: String,
     val issuedAt: Instant,
+    val canonicalAddress: String = address.lowercase(),
 )
 
 data class SiweConfig(

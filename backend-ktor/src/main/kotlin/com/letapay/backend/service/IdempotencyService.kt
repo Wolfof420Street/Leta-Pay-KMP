@@ -9,6 +9,7 @@
  */
 package com.letapay.backend.service
 
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.db.IdempotencyKeys
 import com.letapay.backend.error.IdempotencyConflictError
 import kotlinx.coroutines.Dispatchers
@@ -55,11 +56,12 @@ class DatabaseIdempotencyService(
         payloadHash: String,
     ): IdempotencyReplay? {
         val now = System.currentTimeMillis()
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
         return newSuspendedTransaction(Dispatchers.IO) {
             val existing = IdempotencyKeys.selectAll()
                 .where {
                     (IdempotencyKeys.key eq key) and
-                        (IdempotencyKeys.walletAddress eq walletAddress) and
+                        (IdempotencyKeys.walletAddress eq canonicalWallet) and
                         (IdempotencyKeys.endpoint eq endpoint)
                 }
                 .singleOrNull() ?: return@newSuspendedTransaction null
@@ -91,10 +93,11 @@ class DatabaseIdempotencyService(
         payloadHash: String,
     ) {
         val now = System.currentTimeMillis()
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
         newSuspendedTransaction(Dispatchers.IO) {
             IdempotencyKeys.insertIgnore {
                 it[IdempotencyKeys.key] = key
-                it[IdempotencyKeys.walletAddress] = walletAddress
+                it[IdempotencyKeys.walletAddress] = canonicalWallet
                 it[IdempotencyKeys.endpoint] = endpoint
                 it[IdempotencyKeys.requestHash] = payloadHash
                 it[createdAt] = now
@@ -112,10 +115,11 @@ class DatabaseIdempotencyService(
         statusCode: Int,
         payload: String,
     ) {
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
         newSuspendedTransaction(Dispatchers.IO) {
             IdempotencyKeys.update({
                 (IdempotencyKeys.key eq key) and
-                    (IdempotencyKeys.walletAddress eq walletAddress) and
+                    (IdempotencyKeys.walletAddress eq canonicalWallet) and
                     (IdempotencyKeys.endpoint eq endpoint)
             }) {
                 it[responseSnapshot] = payload

@@ -62,7 +62,7 @@ fun Application.configureApp(vararg overrides: org.koin.core.module.Module) {
     environment.monitor.subscribe(ApplicationStarted) {
         RuntimeState.markMisconfigured(false)
         try {
-            initFirebase(environment.config)
+            initFirebase(environment.config, allowCredentials = appConfig.environment != com.letapay.backend.config.RuntimeEnvironment.TEST)
             if (appConfig.isProduction && !RuntimeState.isFirebaseConfigured()) {
                 log.warn("Firebase credentials are not configured; push notifications will be disabled.")
             }

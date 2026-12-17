@@ -13,6 +13,9 @@ This runbook starts the full local stack and runs all supported client targets (
 ## 2) Configure Environment
 
 1. Create a root `.env` file (consumed by docker-compose).
+   For backend configuration, process environment variables take precedence over
+   values in dotenv files, so an exported variable overrides the matching dotenv
+   entry. When `ENV=test`, backend dotenv loading is disabled.
 2. Add at minimum:
 
 ```dotenv

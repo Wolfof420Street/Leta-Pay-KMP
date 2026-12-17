@@ -12,11 +12,18 @@ package com.letapay.backend.service
 import com.letapay.backend.config.AppConfig
 import com.letapay.backend.config.RuntimeState
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.retry
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import javax.sql.DataSource
 
 interface HealthService {
@@ -57,27 +64,52 @@ class DefaultHealthService(
 
     private suspend fun checkDatabase(): String =
         withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 dataSource.connection.use { connection ->
                     connection.prepareStatement("SELECT 1").use { statement ->
                         statement.execute()
                     }
                 }
                 "ok"
-            }.getOrElse { "degraded" }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                "degraded"
+            }
         }
 
     private suspend fun checkRedis(): String =
-        runCatching {
+        try {
             redisClient.ping()
             "ok"
-        }.getOrElse { "degraded" }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            "degraded"
+        }
 
     private suspend fun checkSidecar(): String =
-        runCatching {
+        try {
             val response = httpClient.get("${appConfig.agentKitSidecarUrl}/health") {
+                timeout {
+                    connectTimeoutMillis = 1_500L
+                    socketTimeoutMillis = 2_000L
+                    requestTimeoutMillis = 2_500L
+                }
+                retry {
+                    noRetry()
+                }
                 header("X-Internal-Token", appConfig.sidecarSecret)
             }
-            if (response.status == HttpStatusCode.OK) "ok" else "degraded"
-        }.getOrElse { "degraded" }
+            if (response.status != HttpStatusCode.OK) {
+                "degraded"
+            } else {
+                val payload = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                if (payload["status"]?.jsonPrimitive?.content == "ok") "ok" else "degraded"
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            "degraded"
+        }
 }

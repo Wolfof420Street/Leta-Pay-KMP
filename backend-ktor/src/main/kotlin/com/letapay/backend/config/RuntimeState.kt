@@ -39,7 +39,12 @@ object RuntimeState {
     fun isFirebaseConfigured(): Boolean = firebaseConfigured.get()
 }
 
-fun initFirebase(config: ApplicationConfig) {
+fun initFirebase(config: ApplicationConfig, allowCredentials: Boolean = true) {
+    if (!allowCredentials) {
+        RuntimeState.markFirebaseConfigured(false)
+        RuntimeState.markFirebaseHealthy(false)
+        return
+    }
     val serviceAccount = System.getenv("FIREBASE_SA_JSON")
         ?.takeIf(String::isNotBlank)
         ?.let { ByteArrayInputStream(it.toByteArray()) }

@@ -20,8 +20,10 @@ import java.util.UUID
 import javax.sql.DataSource
 
 object DatabaseFactory {
-    fun init(config: ApplicationConfig): DataSource {
-        val appConfig = AppConfig.from(config, allowMissingJwtKeys = true)
+    fun init(
+        config: ApplicationConfig,
+        appConfig: AppConfig = AppConfig.from(config, allowMissingJwtKeys = true),
+    ): DataSource {
         val defaultJdbcUrl = buildString {
             append("jdbc:h2:mem:letapay-")
             append(UUID.randomUUID())
@@ -50,18 +52,25 @@ object DatabaseFactory {
             },
         )
         Database.connect(pool)
-        transaction {
-            SchemaUtils.createMissingTablesAndColumns(
-                Nonces,
-                Sessions,
-                IdempotencyKeys,
-                Transactions,
-                SwapQuotes,
-                StakingPositions,
-                DeviceTokens,
-                PendingNotifications,
-            )
+        if (shouldUseVersionedMigrations(appConfig)) {
+            MigrationRunner.migrate(pool)
+        } else {
+            transaction {
+                SchemaUtils.createMissingTablesAndColumns(
+                    Nonces,
+                    Sessions,
+                    IdempotencyKeys,
+                    Transactions,
+                    SwapQuotes,
+                    StakingPositions,
+                    DeviceTokens,
+                    PendingNotifications,
+                )
+            }
         }
         return pool
     }
+
+    internal fun shouldUseVersionedMigrations(appConfig: AppConfig): Boolean =
+        appConfig.isProduction || appConfig.environment == com.letapay.backend.config.RuntimeEnvironment.STAGING
 }

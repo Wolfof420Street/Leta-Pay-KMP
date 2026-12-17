@@ -14,6 +14,8 @@ import com.letapay.app.core.domain.JwtKeyProvider
 import com.letapay.app.core.domain.KeyValueCache
 import com.letapay.app.core.domain.RateLimiter
 import com.letapay.backend.config.AppConfig
+import com.letapay.backend.config.EnvLoader
+import com.letapay.backend.config.IsolatedTestEnvironment
 import com.letapay.backend.config.RuntimeState
 import com.letapay.backend.blockchain.SupportedChainRegistry
 import com.letapay.backend.db.DatabaseFactory
@@ -88,9 +90,16 @@ import javax.sql.DataSource
 fun Application.configureDependencyInjection(vararg overrides: Module) {
     val appModules = mutableListOf(
         module {
-            single { AppConfig.from(environment.config) }
+            single {
+                val isolatedTest = environment.config.propertyOrNull("letapay.testEnvironment")
+                    ?.getString()?.toBooleanStrictOrNull() == true
+                AppConfig.from(
+                    environment.config,
+                    envProvider = if (isolatedTest) IsolatedTestEnvironment else EnvLoader,
+                )
+            }
             single { SupportedChainRegistry() }
-            single<DataSource> { DatabaseFactory.init(environment.config) }
+            single<DataSource> { DatabaseFactory.init(environment.config, get()) }
             single {
                 val cfg = get<AppConfig>()
                 val url = if (cfg.isProduction) cfg.redisUrl else cfg.redisUrl.ifBlank { "" }
@@ -185,8 +194,11 @@ fun Application.configureDependencyInjection(vararg overrides: Module) {
             }
             single { JwtTokenService(get(), get()) }
             single<FirebaseTokenService> {
-                val hasFirebaseConfig = !System.getenv("FIREBASE_SA_JSON").isNullOrBlank() ||
+                val testEnvironment = get<AppConfig>().environment == com.letapay.backend.config.RuntimeEnvironment.TEST
+                val hasFirebaseConfig = !testEnvironment && (
+                    !System.getenv("FIREBASE_SA_JSON").isNullOrBlank() ||
                     !System.getenv("FIREBASE_SA_PATH").isNullOrBlank()
+                    )
                 if (hasFirebaseConfig) FirebaseAdminTokenService() else DisabledFirebaseTokenService()
             }
             single<PushMessagingClient> {
@@ -204,7 +216,14 @@ fun Application.configureDependencyInjection(vararg overrides: Module) {
             single<com.letapay.backend.service.AiCommandService> { DefaultAiCommandService(get()) }
             single<PricingService> { DefaultPricingService(get()) }
             single<ContactService> { EmptyContactService() }
-            single<ScreeningService> { CoinbaseScreeningService(get(), get(named("coinbaseCircuitBreaker"))) }
+            single<ScreeningService> {
+                val testEnvironment = get<AppConfig>().environment == com.letapay.backend.config.RuntimeEnvironment.TEST
+                CoinbaseScreeningService(
+                    httpClient = get(),
+                    circuitBreaker = get(named("coinbaseCircuitBreaker")),
+                    riskKey = if (testEnvironment) "" else System.getenv("COINBASE_RISK_KEY").orEmpty(),
+                )
+            }
             single<IdempotencyService> { DatabaseIdempotencyService(get()) }
             single<TransactionService> { DatabaseTransactionService() }
             single<TransactionCommandService> {
@@ -223,7 +242,10 @@ fun Application.configureDependencyInjection(vararg overrides: Module) {
             single<PendingNotificationService> { DatabasePendingNotificationService() }
             single<HealthService> { DefaultHealthService(get(), get(), get(), get()) }
             single { PushNotificationService(get(), get()) }
-            single<YieldService> { DefaultYieldService(get()) }
+            single<YieldService> {
+                val testEnvironment = get<AppConfig>().environment == com.letapay.backend.config.RuntimeEnvironment.TEST
+                DefaultYieldService(get(), readBaseStakingEnvironment = !testEnvironment)
+            }
             single { ConfirmationWatcher(get(), get(), get()) }
         },
     )

@@ -11,6 +11,8 @@ package com.letapay.backend.middleware
 
 import com.letapay.backend.error.KillSwitchActiveError
 import com.letapay.backend.error.MissingIdempotencyKeyError
+import com.letapay.backend.config.AppConfig
+import com.letapay.backend.config.RuntimeEnvironment
 import com.letapay.backend.security.WalletPrincipal
 import com.letapay.backend.service.IdempotencyReplay
 import com.letapay.backend.service.IdempotencyService
@@ -23,10 +25,10 @@ import org.koin.ktor.ext.get
 import java.security.MessageDigest
 
 suspend fun ApplicationCall.killSwitchGuard() {
-    val active = (
-        System.getProperty("KILL_SWITCH_VALUE_MOVES")
-            ?: System.getenv("KILL_SWITCH_VALUE_MOVES")
-        )?.toBooleanStrictOrNull() ?: false
+    val testEnvironment = application.get<AppConfig>().environment == RuntimeEnvironment.TEST
+    val active = System.getProperty("KILL_SWITCH_VALUE_MOVES")?.toBooleanStrictOrNull()
+        ?: if (testEnvironment) false else System.getenv("KILL_SWITCH_VALUE_MOVES")?.toBooleanStrictOrNull()
+        ?: false
     if (active) {
         throw KillSwitchActiveError()
     }

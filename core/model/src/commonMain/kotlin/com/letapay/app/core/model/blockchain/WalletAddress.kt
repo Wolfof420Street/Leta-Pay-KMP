@@ -18,6 +18,20 @@ private val walletAddressRegex = Regex("^0x[a-fA-F0-9]{40}$")
 @JvmInline
 value class WalletAddress(val value: String) {
     init {
-        require(walletAddressRegex.matches(value)) { "Invalid wallet address" }
+        require(isValid(value)) { "Invalid wallet address" }
+    }
+
+    fun canonical(): String = value.lowercase()
+
+    companion object {
+        fun isValid(raw: String): Boolean = walletAddressRegex.matches(raw)
+
+        fun normalizeOrNull(raw: String): String? =
+            if (isValid(raw)) raw.lowercase() else null
+
+        fun normalize(raw: String): String {
+            require(isValid(raw)) { "Invalid wallet address" }
+            return raw.lowercase()
+        }
     }
 }
