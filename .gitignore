@@ -71,11 +71,16 @@ keystores/*.keystore
 keystores/*.jks
 *.keystore
 *.jks
+*.p12
 *.p8
 *.pem
+*.key
+*.mobileprovision
 match_ci_key
 match_ci_key.pub
 *ServiceCredentialsFile.json
+*-credentials.json
+service-account*.json
 
 version.txt
 fastlane/report.xml
@@ -142,4 +147,5 @@ PRODUCTION_AUDIT/
 !.env.*.template
 .env.local
 .env.*.local
+.envrc
 Thumbs.db

@@ -363,7 +363,7 @@ class SessionRepositoryImpl(
             lastActiveAtEpochMillis = secureStorage.getString(LAST_ACTIVE_AT_KEY)?.toLongOrNull(),
             expiresAtEpochMillis = (
                 secureStorage.getString(EXPIRES_AT_KEY) ?: secureStorage.getString(CREATED_AT_KEY)
-            )?.toLongOrNull(),
+                )?.toLongOrNull(),
         )
     }
 

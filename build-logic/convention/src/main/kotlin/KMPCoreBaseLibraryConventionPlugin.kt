@@ -6,6 +6,7 @@ import org.convention.configureKotlinMultiplatform
 import org.convention.libs
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.jvm.tasks.Jar
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
 
@@ -25,6 +26,12 @@ class KMPCoreBaseLibraryConventionPlugin: Plugin<Project> {
             }
 
             configureKotlinMultiplatform()
+
+            tasks.withType(Jar::class.java).configureEach {
+                if (name.endsWith("desktopJar")) {
+                    archiveBaseName.set("core-base-${project.name}")
+                }
+            }
 
             extensions.configure<LibraryExtension> {
                 configureKotlinAndroid(this)
