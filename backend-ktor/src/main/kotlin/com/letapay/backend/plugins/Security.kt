@@ -9,6 +9,7 @@
  */
 package com.letapay.backend.plugins
 
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.config.AppConfig
 import com.letapay.backend.db.Sessions
 import com.letapay.backend.security.JwtTokenService
@@ -34,7 +35,8 @@ fun Application.configureSecurity() {
         jwt("session-auth") {
             verifier(tokenService.verifier)
             validate { credential ->
-                val walletAddress = credential.payload.subject ?: return@validate null
+                val rawWalletAddress = credential.payload.subject ?: return@validate null
+                val walletAddress = WalletAddress.normalizeOrNull(rawWalletAddress) ?: return@validate null
                 val sessionId = credential.payload.getClaim("sessionId").asString() ?: return@validate null
                 if (!credential.payload.audience.contains(appConfig.jwtAudience)) {
                     return@validate null

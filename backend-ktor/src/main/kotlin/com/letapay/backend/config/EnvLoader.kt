@@ -10,27 +10,35 @@
 package com.letapay.backend.config
 
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Utility to load environment variables from .env files based on the ENV variable.
+ * Loads environment variables from .env files based on ENV/ENVIRONMENT.
+ * Process environment variables always take precedence over dotenv file entries.
  */
-object EnvLoader {
-    private val loadedVars = mutableMapOf<String, String>()
-    private val loaded = AtomicBoolean(false)
+interface EnvironmentProvider {
+    fun get(key: String): String?
 
-    fun load() {
-        if (!loaded.compareAndSet(false, true)) return
+    fun load() = Unit
+}
 
-        val env = System.getenv("ENV") ?: System.getenv("ENVIRONMENT") ?: "dev"
-        val fileName = when (env.lowercase()) {
-            "staging" -> ".env.staging"
+class DotenvConfig(
+    private val baseDir: File = File("."),
+    private val envLookup: (String) -> String? = System::getenv,
+) : EnvironmentProvider {
+    private val dotenvValues: Map<String, String> by lazy(::readDotenv)
+
+    private fun readDotenv(): Map<String, String> {
+        val env = (envLookup("ENV") ?: envLookup("ENVIRONMENT") ?: "dev").trim().lowercase()
+        val fileName = when (env) {
+            "test" -> return emptyMap()
+            "staging", "stage" -> ".env.staging"
             "production", "prod" -> ".env"
             else -> ".env.dev"
         }
 
-        val file = File(fileName)
-        if (file.exists()) {
+        val file = File(baseDir, fileName)
+        if (!file.exists()) return emptyMap()
+        return buildMap {
             file.bufferedReader().use { reader ->
                 reader.forEachLine { line ->
                     val trimmed = line.trim()
@@ -38,14 +46,36 @@ object EnvLoader {
                         val parts = trimmed.split("=", limit = 2)
                         val key = parts[0].trim()
                         val value = parts[1].trim().removeSurrounding("\"").removeSurrounding("'")
-                        loadedVars[key] = value
+                        put(key, value)
                     }
                 }
             }
         }
     }
 
-    fun get(key: String): String? = loadedVars[key] ?: System.getenv(key)
+    override fun load() {
+        dotenvValues
+    }
+
+    override fun get(key: String): String? = envLookup(key) ?: dotenvValues[key]
 
     fun getOrDefault(key: String, default: String): String = get(key) ?: default
+}
+
+object EnvLoader : EnvironmentProvider {
+    private val defaultSource = DotenvConfig()
+
+    override fun load() = defaultSource.load()
+
+    override fun get(key: String): String? = defaultSource.get(key)
+
+    fun getOrDefault(key: String, default: String): String = defaultSource.getOrDefault(key, default)
+}
+
+object IsolatedTestEnvironment : EnvironmentProvider {
+    override fun get(key: String): String? = when (key) {
+        "ENV" -> "test"
+        "REDIS_URL" -> ""
+        else -> null
+    }
 }

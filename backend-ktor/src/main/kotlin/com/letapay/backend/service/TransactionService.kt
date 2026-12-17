@@ -11,6 +11,7 @@ package com.letapay.backend.service
 
 import com.letapay.app.core.model.PaginatedRequest
 import com.letapay.app.core.model.PaginatedResponse
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.db.Transactions
 import com.letapay.backend.model.transaction.TransactionRecord
 import com.letapay.backend.model.transaction.TransactionStatusResponse
@@ -35,8 +36,9 @@ class DatabaseTransactionService : TransactionService {
         request: PaginatedRequest,
     ): PaginatedResponse<TransactionRecord> =
         newSuspendedTransaction(Dispatchers.IO) {
+            val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
             val query = Transactions.selectAll()
-                .where { Transactions.walletAddress eq walletAddress }
+                .where { Transactions.walletAddress eq canonicalWallet }
 
             val total = query.count().toInt()
             val items = query
@@ -66,9 +68,10 @@ class DatabaseTransactionService : TransactionService {
 
     override suspend fun status(walletAddress: String, txHash: String): TransactionStatusResponse =
         newSuspendedTransaction(Dispatchers.IO) {
+            val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
             val row = Transactions.selectAll()
                 .where {
-                    (Transactions.walletAddress eq walletAddress) and
+                    (Transactions.walletAddress eq canonicalWallet) and
                         (Transactions.txHash eq txHash)
                 }
                 .singleOrNull()

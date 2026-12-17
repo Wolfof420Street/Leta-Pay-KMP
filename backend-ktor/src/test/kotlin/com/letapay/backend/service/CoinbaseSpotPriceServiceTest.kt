@@ -250,6 +250,7 @@ class CoinbaseSpotPriceServiceTest {
                 assertFailsWith<CancellationException> {
                     job.await()
                 }
+                Unit
             }
         }
     }

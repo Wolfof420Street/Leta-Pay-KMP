@@ -48,15 +48,17 @@ data class AppConfig(
         fun from(
             config: ApplicationConfig,
             allowMissingJwtKeys: Boolean = false,
+            envProvider: EnvironmentProvider = EnvLoader,
         ): AppConfig {
-            EnvLoader.load()
+            envProvider.load()
             val environment = RuntimeEnvironment.from(
-                EnvLoader.get("ENV") ?: EnvLoader.get("ENVIRONMENT"),
+                envProvider.get("ENV") ?: envProvider.get("ENVIRONMENT"),
                 config.propertyOrNull("ktor.development")?.getString()?.toBooleanStrictOrNull() == true,
             )
             val explicitSidecarUrl = config.stringOrNull(
                 path = "agentkit.sidecarUrl",
                 env = "AGENTKIT_SIDECAR_URL",
+                envProvider = envProvider,
             )
             val appConfig = AppConfig(
                 environment = environment,
@@ -64,36 +66,43 @@ data class AppConfig(
                     path = "security.jwt.issuer",
                     env = "JWT_ISSUER",
                     default = "leta-pay-backend",
+                    envProvider = envProvider,
                 ),
                 jwtAudience = config.string(
                     path = "security.jwt.audience",
                     env = "JWT_AUDIENCE",
                     default = "leta-pay-clients",
+                    envProvider = envProvider,
                 ),
                 jwtSecret = config.string(
                     path = "security.jwt.secret",
                     env = "SESSION_SECRET",
                     default = "dev-jwt-secret-change-me",
+                    envProvider = envProvider,
                 ),
                 refreshTokenPepper = config.string(
                     path = "security.refresh.pepper",
                     env = "REFRESH_TOKEN_PEPPER",
                     default = "dev-refresh-pepper-change-me",
+                    envProvider = envProvider,
                 ),
                 parseModel = config.string(
                     path = "ai.models.parse",
                     env = "AI_PARSE_MODEL",
                     default = "gpt-4o-mini",
+                    envProvider = envProvider,
                 ),
                 planModel = config.string(
                     path = "ai.models.plan",
                     env = "AI_PLAN_MODEL",
                     default = "gpt-4o",
+                    envProvider = envProvider,
                 ),
                 chatModel = config.string(
                     path = "ai.models.chat",
                     env = "AI_CHAT_MODEL",
                     default = "gpt-4o-mini",
+                    envProvider = envProvider,
                 ),
                 agentKitSidecarUrl = explicitSidecarUrl ?: "http://agentkit-sidecar:3100",
                 hasExplicitAgentKitSidecarUrl = explicitSidecarUrl != null,
@@ -101,74 +110,112 @@ data class AppConfig(
                     path = "agentkit.sidecarSecret",
                     env = "SIDECAR_SECRET",
                     default = "dev-sidecar-secret",
+                    envProvider = envProvider,
                 ),
                 jwtPrivateKey = config.stringOrNull(
                     path = "security.jwt.privateKey",
                     env = "JWT_PRIVATE_KEY",
+                    envProvider = envProvider,
                 ),
                 jwtPublicKey = config.stringOrNull(
                     path = "security.jwt.publicKey",
                     env = "JWT_PUBLIC_KEY",
+                    envProvider = envProvider,
                 ),
                 appDomain = config.string(
                     path = "security.siwe.domain",
                     env = "APP_DOMAIN",
                     default = "letapay.app",
+                    envProvider = envProvider,
                 ),
                 appOrigin = config.string(
                     path = "security.siwe.origin",
                     env = "APP_ORIGIN",
                     default = "https://letapay.app",
+                    envProvider = envProvider,
                 ),
                 redisUrl = config.string(
                     path = "redis.url",
                     env = "REDIS_URL",
-                    default = if (environment == RuntimeEnvironment.PRODUCTION) "" else "redis://localhost:6379",
+                    default = if (environment == RuntimeEnvironment.PRODUCTION || environment == RuntimeEnvironment.TEST) {
+                        ""
+                    } else {
+                        "redis://localhost:6379"
+                    },
+                    envProvider = envProvider,
                 ),
                 databaseUrl = config.stringOrNull(
                     path = "database.url",
                     env = "DATABASE_URL",
+                    envProvider = envProvider,
                 ),
                 dbMinPoolSize = config.int(
                     path = "database.minPoolSize",
                     env = "DB_MIN_POOL_SIZE",
                     default = if (environment == RuntimeEnvironment.PRODUCTION) 4 else 1,
+                    envProvider = envProvider,
                 ),
                 dbMaxPoolSize = config.int(
                     path = "database.maxPoolSize",
                     env = "DB_MAX_POOL_SIZE",
                     default = if (environment == RuntimeEnvironment.PRODUCTION) 20 else 10,
+                    envProvider = envProvider,
                 ),
                 dbConnectionTimeoutMs = config.long(
                     path = "database.connectionTimeoutMs",
                     env = "DB_CONNECTION_TIMEOUT_MS",
                     default = 30_000L,
+                    envProvider = envProvider,
                 ),
                 maxTransactionValueEth = config.decimalOrNull(
                     path = "transactions.maxValueEth",
                     env = "MAX_TRANSACTION_VALUE_ETH",
+                    envProvider = envProvider,
                 ),
             )
             appConfig.validate(allowMissingJwtKeys)
             return appConfig
         }
 
-        private fun ApplicationConfig.stringOrNull(path: String, env: String): String? =
+        private fun ApplicationConfig.stringOrNull(
+            path: String,
+            env: String,
+            envProvider: EnvironmentProvider,
+        ): String? =
             propertyOrNull(path)?.getString()
                 ?.takeIf(String::isNotBlank)
-                ?: EnvLoader.get(env)?.takeIf(String::isNotBlank)
+                ?: envProvider.get(env)?.takeIf(String::isNotBlank)
 
-        private fun ApplicationConfig.string(path: String, env: String, default: String): String =
-            stringOrNull(path, env) ?: default
+        private fun ApplicationConfig.string(
+            path: String,
+            env: String,
+            default: String,
+            envProvider: EnvironmentProvider,
+        ): String =
+            stringOrNull(path, env, envProvider) ?: default
 
-        private fun ApplicationConfig.int(path: String, env: String, default: Int): Int =
-            stringOrNull(path, env)?.toIntOrNull() ?: default
+        private fun ApplicationConfig.int(
+            path: String,
+            env: String,
+            default: Int,
+            envProvider: EnvironmentProvider,
+        ): Int =
+            stringOrNull(path, env, envProvider)?.toIntOrNull() ?: default
 
-        private fun ApplicationConfig.long(path: String, env: String, default: Long): Long =
-            stringOrNull(path, env)?.toLongOrNull() ?: default
+        private fun ApplicationConfig.long(
+            path: String,
+            env: String,
+            default: Long,
+            envProvider: EnvironmentProvider,
+        ): Long =
+            stringOrNull(path, env, envProvider)?.toLongOrNull() ?: default
 
-        private fun ApplicationConfig.decimalOrNull(path: String, env: String): BigDecimal? =
-            stringOrNull(path, env)?.toBigDecimalOrNull()
+        private fun ApplicationConfig.decimalOrNull(
+            path: String,
+            env: String,
+            envProvider: EnvironmentProvider,
+        ): BigDecimal? =
+            stringOrNull(path, env, envProvider)?.toBigDecimalOrNull()
     }
 
     private fun validate(allowMissingJwtKeys: Boolean) {

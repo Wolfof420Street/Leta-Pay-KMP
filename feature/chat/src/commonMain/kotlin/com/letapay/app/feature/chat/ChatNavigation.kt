@@ -176,7 +176,7 @@ fun ChatScreen(
                 ) { message ->
                     ChatBubble(
                         message = message,
-                        isOutgoing = message.senderWallet == state.walletAddress,
+                        isOutgoing = message.senderWallet.equals(state.walletAddress, ignoreCase = true),
                     )
                 }
             }

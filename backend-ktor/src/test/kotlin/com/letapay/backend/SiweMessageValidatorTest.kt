@@ -73,6 +73,39 @@ class SiweMessageValidatorTest {
         )
     }
 
+    @Test
+    fun `parses valid lowercase uppercase and mixed-case addresses to canonical lowercase`() {
+        val mixedCase = "0x742d35Cc6634C0532925a3b844Bc454e4438f44e"
+        val upperCase = "0x742D35CC6634C0532925A3B844BC454E4438F44E"
+        val lowerCase = "0x742d35cc6634c0532925a3b844bc454e4438f44e"
+
+        val parsedMixed = validator.parse(message(address = mixedCase)).getOrThrow()
+        val parsedUpper = validator.parse(message(address = upperCase)).getOrThrow()
+        val parsedLower = validator.parse(message(address = lowerCase)).getOrThrow()
+
+        assertEquals(mixedCase, parsedMixed.address)
+        assertEquals(lowerCase, parsedMixed.canonicalAddress)
+        assertEquals(lowerCase, parsedUpper.canonicalAddress)
+        assertEquals(lowerCase, parsedLower.canonicalAddress)
+    }
+
+    @Test
+    fun `rejects invalid length non-hex missing prefix and empty SIWE addresses`() {
+        val invalidAddresses = listOf(
+            "",
+            "742d35Cc6634C0532925a3b844Bc454e4438f44e",
+            "0x742d35Cc",
+            "0x742d35Cc6634C0532925a3b844Bc454e4438f44e00",
+            "0x742d35Cc6634C0532925a3b844Bc454e4438f44z",
+            " 0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
+        )
+        invalidAddresses.forEach { badAddress ->
+            val failure = validator.parse(message(address = badAddress)).exceptionOrNull()
+            assertIs<SiweValidationException>(failure, "Expected failure for $badAddress")
+            assertIs<SiweValidationError.ParsingError>(failure.error)
+        }
+    }
+
     private fun assertValidationError(
         message: com.letapay.app.core.domain.SiweMessage,
         nonce: String,
@@ -84,9 +117,12 @@ class SiweMessageValidatorTest {
         assertEquals(expected, failure.error)
     }
 
-    private fun message(chainId: Int = 1): String =
+    private fun message(
+        chainId: Int = 1,
+        address: String = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ): String =
         """letapay.app wants you to sign in with your Ethereum account:
-            |0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            |$address
             |
             |Sign in to Leta Pay
             |

@@ -9,6 +9,7 @@
  */
 package com.letapay.backend.plugins
 
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.model.ai.ParseRequest
 import com.letapay.backend.model.ai.PlanRequest
 import com.letapay.backend.model.auth.NonceRequest
@@ -72,7 +73,7 @@ private fun RequestValidationConfig.registerDtoValidators() {
 }
 
 private fun NonceRequest.validateNonceRequest(): ValidationResult =
-    if (walletAddress.startsWith("0x") && walletAddress.length == 42) {
+    if (WalletAddress.isValid(walletAddress)) {
         ValidationResult.Valid
     } else {
         ValidationResult.Invalid("walletAddress must be a 42-char 0x address.")
@@ -80,7 +81,7 @@ private fun NonceRequest.validateNonceRequest(): ValidationResult =
 
 private fun VerifyRequest.validateVerifyRequest(): ValidationResult =
     when {
-        walletAddress.isBlank() || !walletAddress.startsWith("0x") ->
+        !WalletAddress.isValid(walletAddress) ->
             ValidationResult.Invalid("walletAddress is invalid.")
         message.isBlank() -> ValidationResult.Invalid("message is required.")
         signature.isBlank() -> ValidationResult.Invalid("signature is required.")

@@ -3,6 +3,7 @@ import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express, { type Router } from "express";
+import { createSidecarApp } from "../app";
 import { errorHandler } from "../middleware/errorHandler";
 import { internalOnly } from "../middleware/internalOnly";
 import balanceRouter from "./balance";
@@ -159,7 +160,7 @@ test("balance endpoint reports unavailable without inventing an observation", as
   assert.equal(response.status, 503);
   assert.deepEqual(response.body, { error: "BALANCE_UNAVAILABLE" });
   for (const field of ["success", "address", "networkId", "balances", "amount", "usdValue", "observedAt", "provider", "validated"]) {
-    assert.equal(response.body[field], undefined, `unexpected observation field: ${field}`);
+    assert.equal((response.body as Record<string, unknown>)[field], undefined, `unexpected observation field: ${field}`);
   }
 });
 
@@ -195,7 +196,7 @@ test("screening endpoint reports unavailable instead of approving a valid addres
   assert.equal(response.status, 503);
   assert.deepEqual(response.body, { error: "ADDRESS_SCREENING_UNAVAILABLE" });
   for (const field of ["success", "accepted", "reasons", "riskScore", "provider"]) {
-    assert.equal(response.body[field], undefined, `unexpected screening result field: ${field}`);
+    assert.equal((response.body as Record<string, unknown>)[field], undefined, `unexpected screening result field: ${field}`);
   }
   assert.notEqual(response.body.error, "SCREENING_CLEAR");
   assert.notEqual(response.body.error, "SCREENING_APPROVED");
@@ -231,4 +232,89 @@ test("balance and screening endpoints remain protected by internal-only middlewa
   assert.equal(responses.screening.body.error, "Forbidden");
   assert.equal(JSON.stringify(responses.balance.body).includes(INTERNAL_TOKEN), false);
   assert.equal(JSON.stringify(responses.screening.body).includes(INTERNAL_TOKEN), false);
+});
+
+async function sidecarHealthRequest(
+  isProcessHealthy: () => boolean = () => true,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const app = createSidecarApp(isProcessHealthy);
+  const server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address() as AddressInfo;
+
+  try {
+    return await new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+      const request = httpRequest(
+        {
+          hostname: "127.0.0.1",
+          port: address.port,
+          path: "/health",
+          method: "GET",
+          headers: { "x-internal-token": INTERNAL_TOKEN },
+        },
+        (response) => {
+          let payload = "";
+          response.setEncoding("utf8");
+          response.on("data", (chunk: string) => {
+            payload += chunk;
+          });
+          response.on("end", () => {
+            try {
+              resolve({
+                status: response.statusCode ?? 0,
+                body: JSON.parse(payload) as Record<string, unknown>,
+              });
+            } catch (error) {
+              reject(error);
+            }
+          });
+        },
+      );
+      request.on("error", reject);
+      request.end();
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  }
+}
+
+test("sidecar health returns 200 ok when required checks pass even with construction disabled", async () => {
+  const previousMax = process.env.MAX_TRANSACTION_VALUE_ETH;
+  process.env.MAX_TRANSACTION_VALUE_ETH = "10";
+  try {
+    const response = await withInternalToken(() => sidecarHealthRequest(() => true));
+    assert.equal(response.status, 200);
+    assert.equal(response.body.status, "ok");
+    assert.deepEqual(response.body.checks, {
+      internalAuth: true,
+      maxTransactionValueEth: true,
+      process: true,
+    });
+    assert.deepEqual(response.body.capabilities, {
+      transactionConstructionAvailable: false,
+    });
+  } finally {
+    if (previousMax === undefined) delete process.env.MAX_TRANSACTION_VALUE_ETH;
+    else process.env.MAX_TRANSACTION_VALUE_ETH = previousMax;
+  }
+});
+
+test("sidecar health returns 503 degraded when required guardrail config or process fails", async () => {
+  const previousMax = process.env.MAX_TRANSACTION_VALUE_ETH;
+  delete process.env.MAX_TRANSACTION_VALUE_ETH;
+  try {
+    const missingGuardrail = await withInternalToken(() => sidecarHealthRequest(() => true));
+    assert.equal(missingGuardrail.status, 503);
+    assert.equal(missingGuardrail.body.status, "degraded");
+
+    process.env.MAX_TRANSACTION_VALUE_ETH = "10";
+    const unhealthyProcess = await withInternalToken(() => sidecarHealthRequest(() => false));
+    assert.equal(unhealthyProcess.status, 503);
+    assert.equal(unhealthyProcess.body.status, "degraded");
+  } finally {
+    if (previousMax === undefined) delete process.env.MAX_TRANSACTION_VALUE_ETH;
+    else process.env.MAX_TRANSACTION_VALUE_ETH = previousMax;
+  }
 });

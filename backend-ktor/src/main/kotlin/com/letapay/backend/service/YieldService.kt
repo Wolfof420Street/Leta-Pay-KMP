@@ -11,6 +11,7 @@ package com.letapay.backend.service
 
 import com.letapay.app.core.model.PaginatedRequest
 import com.letapay.app.core.model.PaginatedResponse
+import com.letapay.app.core.model.blockchain.WalletAddress
 import com.letapay.backend.db.StakingPositions
 import com.letapay.backend.error.InvalidRequestError
 import com.letapay.backend.error.OpportunityDisabledError
@@ -82,6 +83,7 @@ interface YieldService {
 @Suppress("TooManyFunctions")
 class DefaultYieldService(
     private val pricingService: PricingService,
+    private val readBaseStakingEnvironment: Boolean = true,
 ) : YieldService {
     private suspend fun <T> db(block: suspend () -> T): T = newSuspendedTransaction(Dispatchers.IO) { block() }
 
@@ -126,9 +128,10 @@ class DefaultYieldService(
         walletAddress: String,
         request: PaginatedRequest,
     ): PaginatedResponse<StakingPosition> {
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
         val (rows, total) = db {
             val query = StakingPositions.selectAll()
-                .where { StakingPositions.walletAddress eq walletAddress }
+                .where { StakingPositions.walletAddress eq canonicalWallet }
 
             val totalCount = query.count().toInt()
             val resultRows = query
@@ -165,7 +168,8 @@ class DefaultYieldService(
         val opportunity = findOpportunity(opportunityId)
         ensureEnabled(opportunity)
         ensureMinAmount(amount, opportunity)
-        val unsignedTx = buildStakeTx(opportunityId, amount, walletAddress)
+        val canonicalWallet = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
+        val unsignedTx = buildStakeTx(opportunityId, amount, canonicalWallet)
         val now = System.currentTimeMillis()
         val positionId = UUID.randomUUID().toString()
 
@@ -173,7 +177,7 @@ class DefaultYieldService(
             StakingPositions.insert {
                 it[StakingPositions.positionId] = positionId
                 it[StakingPositions.opportunityId] = opportunityId
-                it[StakingPositions.walletAddress] = walletAddress
+                it[StakingPositions.walletAddress] = canonicalWallet
                 it[stakedAmount] = amount
                 it[currentValue] = amount
                 it[currentValueUsd] = "0.00"
@@ -251,7 +255,7 @@ class DefaultYieldService(
         // Fix: Base opportunities are guarded by an explicit environment toggle so disabled rollouts fail closed.
         if (opportunity.chain == 8453L &&
             !(
-                System.getenv("BASE_STAKING_ENABLED")?.toBooleanStrictOrNull()
+                (if (readBaseStakingEnvironment) System.getenv("BASE_STAKING_ENABLED")?.toBooleanStrictOrNull() else null)
                     ?: System.getProperty("BASE_STAKING_ENABLED")?.toBooleanStrictOrNull()
                     ?: false
                 )
@@ -283,7 +287,10 @@ class DefaultYieldService(
     } ?: throw PositionNotFoundError()
 
     private fun ensurePositionOwner(position: ResultRow, walletAddress: String) {
-        if (!position[StakingPositions.walletAddress].equals(walletAddress, ignoreCase = true)) {
+        val canonicalOwner = WalletAddress.normalizeOrNull(position[StakingPositions.walletAddress])
+            ?: position[StakingPositions.walletAddress].lowercase()
+        val canonicalCaller = WalletAddress.normalizeOrNull(walletAddress) ?: walletAddress.lowercase()
+        if (canonicalOwner != canonicalCaller) {
             throw PositionWrongOwnerError()
         }
     }

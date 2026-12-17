@@ -9,9 +9,13 @@
  */
 package com.letapay.backend.routes
 
+import com.letapay.app.core.domain.SiweMessageValidator
+import com.letapay.app.core.model.blockchain.WalletAddress
+import com.letapay.backend.error.InvalidRequestError
 import com.letapay.backend.error.UpstreamTimeoutError
 import com.letapay.backend.middleware.attachPreAuthWallet
 import com.letapay.backend.middleware.enforcePreAuthRateLimit
+import com.letapay.backend.middleware.enforceRefreshRateLimit
 import com.letapay.backend.model.auth.FirebaseTokenResponse
 import com.letapay.backend.model.auth.NonceRequest
 import com.letapay.backend.model.auth.NonceResponse
@@ -38,6 +42,7 @@ fun Route.configureAuthRoutes() {
     val authService by inject<AuthService>()
     val rateLimiter by inject<RateLimiterService>()
     val tokenService by inject<JwtTokenService>()
+    val siweValidator = SiweMessageValidator()
 
     route("/.well-known") {
         get("/jwks.json") {
@@ -48,9 +53,11 @@ fun Route.configureAuthRoutes() {
     route("/auth") {
         post("/request-nonce") {
             val request = call.receive<NonceRequest>()
-            call.attachPreAuthWallet(request.walletAddress)
+            val canonicalWallet = WalletAddress.normalizeOrNull(request.walletAddress)
+                ?: throw InvalidRequestError("walletAddress must be a 42-char 0x address.")
+            call.attachPreAuthWallet(canonicalWallet)
             call.enforcePreAuthRateLimit(rateLimiter)
-            val nonce = withUpstreamTimeout { authService.generateNonce(request.walletAddress) }
+            val nonce = withUpstreamTimeout { authService.generateNonce(canonicalWallet) }
             call.respond(
                 NonceResponse(
                     nonce = nonce.nonce,
@@ -61,13 +68,20 @@ fun Route.configureAuthRoutes() {
 
         post("/verify-signature") {
             val request = call.receive<VerifyRequest>()
-            call.attachPreAuthWallet(request.walletAddress)
+            val parsedSiwe = siweValidator.parse(request.message).getOrNull()
+            if (parsedSiwe != null) {
+                call.attachPreAuthWallet(parsedSiwe.canonicalAddress)
+            }
             call.enforcePreAuthRateLimit(rateLimiter)
+            if (parsedSiwe == null) {
+                throw InvalidRequestError("Invalid SIWE message format")
+            }
             call.respond(withUpstreamTimeout { authService.verify(request) })
         }
 
         post("/refresh-token") {
             val request = call.receive<RefreshRequest>()
+            call.enforceRefreshRateLimit(rateLimiter, request.refreshToken)
             call.respond(
                 withUpstreamTimeout {
                     authService.rotateRefreshToken(

@@ -1,0 +1,107 @@
+-- 1.sqm (v1 -> v2)
+-- Canonicalizes persisted client wallet addresses to lowercase while preserving
+-- differing contact groups (preserve-and-halt) and colliding/spot portfolio cache rows.
+
+CREATE TEMP TABLE _contact_conflict_check (id INTEGER PRIMARY KEY);
+
+CREATE TEMP TRIGGER _abort_on_contact_conflict
+BEFORE INSERT ON _contact_conflict_check
+WHEN EXISTS (
+    SELECT 1 FROM contact c1
+    JOIN contact c2
+      ON LOWER(c1.owner_wallet) = LOWER(c2.owner_wallet)
+     AND LOWER(c1.contact_wallet) = LOWER(c2.contact_wallet)
+     AND (c1.owner_wallet <> c2.owner_wallet OR c1.contact_wallet <> c2.contact_wallet)
+    WHERE c1.alias IS NOT c2.alias
+       OR c1.is_favorite <> c2.is_favorite
+       OR c1.last_interaction_at <> c2.last_interaction_at
+       OR c1.source <> c2.source
+)
+BEGIN
+    SELECT RAISE(ABORT, 'CONT-03: differing canonical contact duplicates require UI conflict resolution');
+END;
+
+INSERT INTO _contact_conflict_check(id) VALUES (1);
+DROP TRIGGER _abort_on_contact_conflict;
+DROP TABLE _contact_conflict_check;
+
+CREATE TABLE contact_v2 (
+    owner_wallet TEXT NOT NULL,
+    contact_wallet TEXT NOT NULL,
+    alias TEXT,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    last_interaction_at INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    PRIMARY KEY (owner_wallet, contact_wallet)
+);
+
+INSERT INTO contact_v2(owner_wallet, contact_wallet, alias, is_favorite, last_interaction_at, source)
+SELECT LOWER(owner_wallet), LOWER(contact_wallet), alias, is_favorite, last_interaction_at, source
+FROM contact
+GROUP BY LOWER(owner_wallet), LOWER(contact_wallet);
+
+DROP TABLE contact;
+ALTER TABLE contact_v2 RENAME TO contact;
+
+UPDATE pending_message
+SET sender_wallet = LOWER(sender_wallet)
+WHERE length(sender_wallet) = 42
+  AND substr(sender_wallet, 1, 2) = '0x'
+  AND substr(sender_wallet, 3) NOT GLOB '*[^0-9a-fA-F]*'
+  AND sender_wallet <> LOWER(sender_wallet);
+
+UPDATE pending_message
+SET recipient_wallet = LOWER(recipient_wallet)
+WHERE length(recipient_wallet) = 42
+  AND substr(recipient_wallet, 1, 2) = '0x'
+  AND substr(recipient_wallet, 3) NOT GLOB '*[^0-9a-fA-F]*'
+  AND recipient_wallet <> LOWER(recipient_wallet);
+
+UPDATE chat_message
+SET sender_wallet = LOWER(sender_wallet)
+WHERE length(sender_wallet) = 42
+  AND substr(sender_wallet, 1, 2) = '0x'
+  AND substr(sender_wallet, 3) NOT GLOB '*[^0-9a-fA-F]*'
+  AND sender_wallet <> LOWER(sender_wallet);
+
+UPDATE chat_message
+SET recipient_wallet = LOWER(recipient_wallet)
+WHERE length(recipient_wallet) = 42
+  AND substr(recipient_wallet, 1, 2) = '0x'
+  AND substr(recipient_wallet, 3) NOT GLOB '*[^0-9a-fA-F]*'
+  AND recipient_wallet <> LOWER(recipient_wallet);
+
+UPDATE staking_position
+SET wallet_address = LOWER(wallet_address)
+WHERE length(wallet_address) = 42
+  AND substr(wallet_address, 1, 2) = '0x'
+  AND substr(wallet_address, 3) NOT GLOB '*[^0-9a-fA-F]*'
+  AND wallet_address <> LOWER(wallet_address);
+
+UPDATE idempotency_record
+SET wallet_address = LOWER(wallet_address)
+WHERE length(wallet_address) = 42
+  AND substr(wallet_address, 1, 2) = '0x'
+  AND substr(wallet_address, 3) NOT GLOB '*[^0-9a-fA-F]*'
+  AND wallet_address <> LOWER(wallet_address);
+
+UPDATE portfolio_cache
+SET id = LOWER(id),
+    wallet_address = LOWER(wallet_address)
+WHERE id NOT LIKE 'spot:%'
+  AND length(id) = 42
+  AND substr(id, 1, 2) = '0x'
+  AND substr(id, 3) NOT GLOB '*[^0-9a-fA-F]*'
+  AND length(wallet_address) = 42
+  AND substr(wallet_address, 1, 2) = '0x'
+  AND substr(wallet_address, 3) NOT GLOB '*[^0-9a-fA-F]*'
+  AND (id <> LOWER(id) OR wallet_address <> LOWER(wallet_address))
+  AND LOWER(id) NOT IN (
+      SELECT LOWER(id) FROM portfolio_cache
+      WHERE id NOT LIKE 'spot:%'
+        AND length(id) = 42
+        AND substr(id, 1, 2) = '0x'
+        AND substr(id, 3) NOT GLOB '*[^0-9a-fA-F]*'
+      GROUP BY LOWER(id)
+      HAVING COUNT(*) > 1
+  );

@@ -40,6 +40,16 @@ kotlin {
             implementation(libs.sqldelight.coroutines)
             implementation(projects.coreBase.database)
         }
+
+        desktopTest.dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.sqldelight.sqlite.driver)
+        }
+
+        androidUnitTest.dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.sqldelight.sqlite.driver)
+        }
     }
 }
 

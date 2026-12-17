@@ -42,6 +42,13 @@ class TokenFamilyRevokedError :
 class RateLimitExceededError(retryAfterSeconds: Int) :
     BackendException("RATE_LIMIT_EXCEEDED", HttpStatusCode.TooManyRequests, "Too many requests.", retryAfterSeconds)
 
+class RateLimiterUnavailableError :
+    BackendException(
+        "RATE_LIMITER_UNAVAILABLE",
+        HttpStatusCode.ServiceUnavailable,
+        "Rate limiter is temporarily unavailable.",
+    )
+
 class KillSwitchActiveError :
     BackendException(
         "KILL_SWITCH_ACTIVE",

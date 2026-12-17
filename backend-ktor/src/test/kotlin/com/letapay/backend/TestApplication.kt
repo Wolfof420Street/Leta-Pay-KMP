@@ -9,16 +9,21 @@
  */
 package com.letapay.backend
 
+import com.letapay.app.core.domain.JwtKeyProvider
+import com.letapay.backend.config.AppConfig
+import com.letapay.backend.config.DotenvConfig
 import com.letapay.backend.model.price.PriceQuote
 import com.letapay.backend.model.swap.SpotPrice
 import com.letapay.backend.model.swap.SwapQuote
 import com.letapay.backend.model.swap.SwapQuoteRequest
 import com.letapay.backend.model.swap.UnsignedSwapTx
+import com.letapay.backend.security.DevJwtKeyProvider
 import com.letapay.backend.service.CoinbaseService
 import com.letapay.backend.service.FirebaseTokenService
 import com.letapay.backend.service.HealthService
 import com.letapay.backend.service.HealthSnapshot
 import com.letapay.backend.service.PricingService
+import com.letapay.backend.service.RedisClient
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.testing.ApplicationTestBuilder
 import kotlinx.coroutines.CoroutineScope
@@ -28,10 +33,18 @@ import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
+private val ISOLATED_TEST_ENV: Map<String, String> = mapOf(
+    "ENV" to "test",
+    "REDIS_URL" to "",
+)
+
 fun testApplication(block: suspend ApplicationTestBuilder.() -> Unit) {
     io.ktor.server.testing.testApplication {
         environment {
-            config = MapApplicationConfig("ktor.development" to "true")
+            config = MapApplicationConfig(
+                "ktor.development" to "true",
+                "letapay.testEnvironment" to "true",
+            )
         }
         block()
     }
@@ -49,7 +62,19 @@ fun backendTestOverrides(
         sidecar = "ok",
         firebase = "ok",
     ),
+    redisUrl: String = "",
+    envOverrides: Map<String, String> = emptyMap(),
 ): Module = module {
+    val testEnv = ISOLATED_TEST_ENV + envOverrides
+    single {
+        AppConfig.from(
+            config = MapApplicationConfig("ktor.development" to "true"),
+            allowMissingJwtKeys = true,
+            envProvider = DotenvConfig(envLookup = testEnv::get),
+        )
+    }
+    single<JwtKeyProvider> { DevJwtKeyProvider() }
+    single { RedisClient(redisUrl) }
     single<HealthService> {
         object : HealthService {
             override suspend fun status(): HealthSnapshot = healthSnapshot
