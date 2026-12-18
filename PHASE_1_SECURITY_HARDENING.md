@@ -118,6 +118,41 @@ credential-bearing files under `secrets_demo/`. Local copies remain present.
 
 ## 7. Tests executed and build results
 
+### External verification closure update (2026-12-17)
+
+- **Repository state:** Verified current branch
+  `codex/phase-1-security-hardening`, HEAD `ccbe49fabd5a14fe1049c6fd4698d3eabbd596ef`,
+  and the five implementation commits through `ccbe49f` in first-parent
+  sequence. The worktree was clean before this report update.
+- **PostgreSQL 16:** Disposable `postgres:16` container, random database, and
+  loopback-only host port passed the complete `MigrationRunnerPostgresTest`
+  class: **14 tests passed, 0 failed, 0 skipped**. The suite verified migration
+  execution, V1 baseline validation, missing/extra table and catalog drift,
+  rollback, idempotency, advisory locking/checksum failure, and write isolation.
+  The database and container were dropped/removed.
+- **Redis:** Disposable `redis:7-alpine` container passed the guarded
+  `explicit disposable Redis integration URL supports real commands` test with
+  `REDIS_TEST_ALLOW_INTEGRATION=true`: **1 test passed, 0 failed, 0 skipped**.
+  PING, set/get, TTL, increment, and cleanup commands were verified. The
+  container was removed.
+- **Fresh combined rerun:** A rerun of 132 backend tests reported
+  **117 passed, 13 skipped, 2 failed** (without PostgreSQL/Redis opt-in):
+  `AuthRoutesTest` refresh reuse and `Phase7Test` device-token deletion. Both
+  failures passed when rerun in isolation, but the full-suite instability
+  remains **BLOCKED** and must be cleared with a clean, repeatable rerun.
+- **Detekt:** Verified PASS with an empty
+  `backend-ktor/build/reports/detekt/detekt.txt`.
+- **Spotless:** Verified PASS.
+- **Assemble and fat JAR:** Verified PASS; the fat JAR and regular JAR were
+  produced under `backend-ktor/build/libs/`.
+- **Android:** BLOCKED. Local SDK variables and `local.properties` are absent.
+  Repository requirements are `compileSdk=36`, `targetSdk=36`, `minSdk=21`.
+  Verified SDK install: `/home/wolf/Android/Sdk` provides Android 36 and build
+  tools 36.0.0. An online `:cmp-android:assembleDebug` run reached
+  `processDemoDebugGoogleServices` but failed because the revoked
+  `cmp-android/google-services.json` is intentionally absent. Do not substitute
+  a placeholder or weaken the build.
+
 ### Current verified baseline & post-fix results
 
 - **Starting state (verified):** Branch `codex/phase-1-security-hardening` at
@@ -140,8 +175,13 @@ credential-bearing files under `secrets_demo/`. Local copies remain present.
     `CoinbaseService`, `Routing`, `DependencyInjection`, `AuthService`,
     `RateLimiterService`, `Monitoring`, `EnvLoader`, `YieldRoutes`, `SwapRoutes`,
     `TransactionRoutes`, `RateLimitPlugin`, and test files).
-- **Final verified suite (`./gradlew --offline --no-daemon :backend-ktor:test --rerun-tasks :backend-ktor:detekt :backend-ktor:spotlessCheck :backend-ktor:assemble :backend-ktor:buildFatJar`):**
-  - `:backend-ktor:test` — **PASS** (**132 total**: **119 passed**, **13 skipped**, **0 failures/errors**).
+- **Earlier and current suite evidence:**
+  - An earlier final rerun reported **132 total**: **119 passed**, **13 skipped**,
+    **0 failures/errors**.
+  - A fresh 2026-12-17 rerun reported **132 total**: **117 passed**, **13 skipped**,
+    **2 failures**. The two failures were `AuthRoutesTest` refresh reuse and
+    `Phase7Test` device-token deletion; each passed isolated rerun. Repeatable
+    full-suite pass evidence is therefore still required.
     Note: an earlier run hit one transient failure on
     `AuthRoutesTest.reuse of rotated refresh token revokes the active token family`;
     both isolated `AuthRoutesTest` and the final full `--rerun-tasks` suite passed.
@@ -156,12 +196,11 @@ credential-bearing files under `secrets_demo/`. Local copies remain present.
   from 6.95 to 9.38, and this batch completed targeted complexity/nesting
   reductions across `MigrationRunner`, `CoinbaseService`, `DependencyInjection`,
   `Routing`, and `RateLimiterService`.
-- **Environmental blockers (externally blocked):**
-  - **PostgreSQL 16 & Redis integration (13 skipped tests):** Docker daemon is
-    unavailable/denied in this environment, so 12 guarded tests in
-    `MigrationRunnerPostgresTest` and 1 guarded test in `EnvLoaderTest` were skipped.
-    Run on a host with Docker/disposable services via:
-    `PG_TEST_ALLOW_DESTRUCTIVE=true PG_TEST_URL=jdbc:postgresql://127.0.0.1:54329/<db> PG_TEST_CREATED_DB=<db> REDIS_TEST_ALLOW_INTEGRATION=true REDIS_TEST_URL=redis://127.0.0.1:6379 ./gradlew --no-daemon :backend-ktor:test --tests 'com.letapay.backend.db.MigrationRunnerPostgresTest' --tests 'com.letapay.backend.config.EnvLoaderTest'`
+- **External verification status:**
+  - **PostgreSQL 16 and Redis integration:** Docker and Docker Compose were
+    available. PostgreSQL 16 completed 14/14 guarded tests, and Redis 7 completed
+    1/1 guarded integration test. Both disposable resources were removed.
+  - **VPS staging and Android:** still externally blocked as documented below.
   - **Root project / Android build:** `ANDROID_HOME` and `ANDROID_SDK_ROOT` are
     unset and `local.properties` is missing. Verify on an Android-configured host
     with `./gradlew --no-daemon check`.
@@ -245,7 +284,7 @@ credentials were rotated and no history was rewritten.
 | No artificial staking growth remains | PASS for current code; no reconciliation worker/method exists |
 | Sensitive operational endpoints are protected | PASS (`/metrics` authentication and OpenAPI tests) |
 | Request-size limits cannot be bypassed through chunked transfer | PASS (oversized body without declared length rejected) |
-| Relevant automated tests pass | PARTIAL (119 pass, 13 skipped, 0 failures/errors; PostgreSQL 16 and Redis integration tests externally blocked by missing Docker daemon) |
+| Relevant automated tests pass | PARTIAL (fresh full rerun: 117 pass, 13 skipped, 2 failures; both failures pass isolated reruns. PostgreSQL 16 14/14 and Redis 1/1 pass against disposable resources) |
 | Production proxy behavior verified | BLOCKED (live VPS staging verification required) |
 | Security/correctness static-analysis findings resolved | PASS (`:backend-ktor:detekt` 0 issues; `:backend-ktor:spotlessCheck` PASS) |
 | No critical Phase 1 issues remain | BLOCKED (credential owner and production proxy gates remain) |
@@ -264,6 +303,101 @@ credentials were rotated and no history was rewritten.
 3. Run the guarded PostgreSQL 16 migration suite and disposable Redis test in an
    environment with Docker/disposable services.
 4. Run `./gradlew --no-daemon check` on a machine with Android SDK configured.
+
+## 12. Historical credential classification and cleanup plan
+
+Independent redacted Gitleaks reruns found **85 matches**. The all-ref scan
+identified 11 unique commits; this differs from the earlier 48-commit report,
+which was not reproducible by the current redacted scan and must be reconciled
+by the owner before cleanup. No secret value is recorded here.
+
+| Finding group | Count | Classification | Revoked | Cleanup |
+| --- | ---: | --- | --- | --- |
+| `cmp-android/google-services.json` | 48 | Real GCP API-key/config values | Reported credentials are revoked | Required |
+| `core/network/.../config/AppConfig.kt` | 12 | Real GCP API-key/config values | Reported credentials are revoked | Required |
+| `secrets_demo/AuthKey.p8` | 4 | Real private key | Reported credential is revoked | Required |
+| `secrets_demo/APNAuthKey.p8` | 4 | Real private key | Reported credential is revoked | Required |
+| `secrets_demo/match_ci_key` | 4 | Real private key/signing material | Reported credential is revoked | Required |
+| `backend-ktor/.../EnvLoaderTest.kt` | 6 | Fixture/test values; false positive | N/A | Preserve legitimate fixture, do not remove history solely for this match |
+| `docs/API_REFERENCE.md` | 5 | Documentation example idempotency token; false positive | N/A | Preserve documentation fixture |
+| `JwtKeyProviderImpl.kt` | 2 | PEM marker parser text; false positive | N/A | No cleanup for this match |
+
+Safe cleanup prerequisites:
+
+1. Owner approves revocation/rotation evidence and history rewrite.
+2. Confirm origin: `https://github.com/Wolfof420Street/Leta-Pay-KMP.git`.
+3. Confirm affected branches: `dev`, `codex/phase-1-security-hardening`,
+   `origin/fix/production-hardening-20260521`, `origin/mvp`, and any branch
+   discovered after the owner performs a fresh remote fetch.
+4. Confirm tags; no tags are currently present locally.
+5. Use `git filter-repo --sensitive-data-removal` or an equivalently reviewed
+   repository rewrite tool. Remove credential-bearing historical blobs while
+   preserving test fixtures and documentation examples.
+6. Re-run Gitleaks across all cleaned refs before force-publishing.
+7. Create a PR or reviewed migration procedure for the rewritten branch before
+   force-push. No force-push has been performed.
+8. Collaborators must discard or re-clone local clones, stash and preserve
+   legitimate local changes, delete/recreate feature branches, and rebase or
+   re-create any open PR branches onto the rewritten tips.
+9. Rotate GitHub cached credentials/reviewer caches and invalidate stale CI
+   artifacts after the rewrite.
+
+Verified pre-cleanup backup:
+`leta-pay-pre-cleanup.bundle` was created in the session state and passed
+`git bundle verify`. This backup is a recovery artifact, not a publication
+mechanism and must remain access-controlled because it contains the historical
+findings.
+
+## 13. VPS staging verification procedure
+
+**Status: REQUIRES STAGING VERIFICATION.** No live VPS was accessible in this
+session. Execute this checklist on a disposable staging VPS only.
+
+1. Terminate TLS at Nginx or Caddy and pin a staging certificate.
+2. Set `TRUSTED_PROXY_IPS` to the exact loopback/Docker peer address observed by
+   Ktor, not to arbitrary internet ranges.
+3. Configure the reverse proxy to overwrite `X-Real-IP` and
+   `X-Forwarded-For` from `$remote_addr` or `{remote_host}`.
+4. Verify direct loopback access:
+   `curl -i http://127.0.0.1:8080/health`
+5. Verify direct origin binding: from outside the VPS,
+   `curl -i --connect-timeout 5 http://<public-ip>:8080/health` must fail.
+6. Send a spoofed request to the public endpoint:
+   `curl -H 'X-Real-IP: 1.2.3.4' -H 'X-Forwarded-For: 1.2.3.4' https://staging.example/price`
+   and confirm it is bucketed by the actual TCP client IP.
+7. From two independent external IPs, exhaust only the public price IP bucket
+   and verify one receives `429` while the other remains allowed.
+8. Enable UFW and allow only SSH, HTTP, and HTTPS; deny public binding for
+   Ktor/Redis/PostgreSQL/agentkit/web/prometheus/grafana ports.
+9. Confirm PostgreSQL and Redis have no published host ports and are reachable
+   only on the internal Docker network.
+10. Verify `/health` and container health checks; `/metrics` requires an
+    authenticated session.
+11. Confirm `ConfirmationWatcher` and other background workers start once and
+    stop cleanly on application restart/stop.
+12. Record proxy peer logs, firewall rules, package versions, health responses,
+    rate-limit results, and container network inspection without secrets.
+
+## 14. Android SDK setup
+
+Repository values are `compileSdk=36`, `targetSdk=36`, and `minSdk=21`.
+No Android build configuration should be changed to bypass a missing SDK.
+
+Install Android SDK 36 with Android command-line tools, for example:
+
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+  "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+./gradlew --no-daemon :cmp-android:assembleDebug
+```
+
+Use the JDK required by the Gradle wrapper; keep `local.properties` ignored and
+out of Git. A properly configured machine should verify
+`:cmp-android:assembleDebug` or the repository's Android test task explicitly,
+without setting a lower SDK in source.
 
 Phase 1 remains **PARTIAL** until externally dependent credential and proxy
 gates are evidenced. Do not begin Phase 2.

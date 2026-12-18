@@ -19,21 +19,36 @@ register's corresponding CBR-IDs where they differ.
 | Task | Status | Evidence / remaining work |
 | --- | --- | --- |
 | 1.1 Credential hygiene (F-01) | PARTIAL (history pending) | Revoked local key/service-account files removed from working tree and ignored by `.gitignore`. Redacted Gitleaks working-tree scan has 5 fixture-only matches (`EnvLoaderTest.kt`, `docs/API_REFERENCE.md`). Git history still has 85 matches across 48 commits; history rewrite requires explicit owner approval. |
-| 1.2 Refresh rotation (F-02) | PASS | Removed the incorrect family-wide revoked-row check; sequential refresh and reuse revocation tests pass. Full suite passed on final rerun. |
+| 1.2 Refresh rotation (F-02) | BLOCKED (suite instability) | Removed the incorrect family-wide revoked-row check; the refresh reuse test passed in isolation, but the fresh full rerun failed once and requires repeatable suite pass evidence. |
 | 1.3 Rate limiting (F-03–F-05) | BLOCKED for VPS verification | Removed shared `global:all`; added per-wallet and per-IP minute/daily AI limits plus per-IP minute/daily public-price limits. `RateLimitPlugin` trusts `X-Real-IP` only from `TRUSTED_PROXY_IPS` (`InetAddress`), with strict IPv4/IPv6 literal validation. Live VPS Nginx/Caddy proxy verification remains externally blocked. |
 | 1.4 Fabricated financial activity (F-07) | PASS for current code | Removed scheduled fabricated growth and positions remain `PendingStake` without chain evidence. New deterministic H2 service test verifies status/principal/rewards across repeated reads. No reconciliation method or worker remains; repeated reconciliation is not applicable until introduced. |
 | 1.5 Operational endpoints (F-08) | PASS | `/metrics` requires a session; `/openapi` documents route methods, auth, responses, and disabled execution. Focused tests pass. |
 | 1.6 Request size enforcement (F-10) | PASS | Streaming receive transform enforces 64 KB independent of `Content-Length`; oversized missing-length request test passes. |
 
-Latest verification: full backend suite PASS (`132` total: `119` passed,
-`13` skipped, `0` failures/errors). PostgreSQL 16 destructive tests (12) and
-the disposable Redis test (1) skipped because Docker daemon access is denied in
-this environment. `:backend-ktor:detekt` PASS (**0** weighted issues, down from
-83 at handoff / 107 earlier); `:backend-ktor:spotlessCheck` PASS;
-`:backend-ktor:assemble` (`distTar`/`distZip`) PASS (desktop JAR collision
-fixed via `core-base-` prefix); `:backend-ktor:buildFatJar` PASS. Root project
-build remains blocked by missing Android SDK (`ANDROID_HOME`/`ANDROID_SDK_ROOT`
-unset). Phase 1 remains PARTIAL.
+## External verification closure status
+
+| Gate | Status | Evidence |
+| --- | --- | --- |
+| Repository/HEAD/working tree at implementation handoff | VERIFIED | Branch `codex/phase-1-security-hardening`; HEAD `ccbe49fabd5a14fe1049c6fd4698d3eabbd596ef`; all five listed commits are ancestors; worktree was clean before report edits. |
+| Backend static/build gates | VERIFIED | Detekt **0 findings**, Spotless PASS, assemble PASS, fat JAR PASS. |
+| Full backend suite stability | BLOCKED | Fresh rerun: 132 tests, 117 passed, 13 skipped, 2 failed. Both failed tests passed isolated reruns; a clean repeatable full rerun is required. |
+| PostgreSQL 16 integration | VERIFIED | Disposable PostgreSQL 16: 14/14 migration tests passed, 0 skipped/failures; container and database removed. |
+| Redis integration | VERIFIED | Disposable Redis 7: 1/1 guarded integration test passed with integration opt-in; container removed. |
+| Git history credential cleanup | REQUIRES OWNER APPROVAL | Independent redacted scans found 85 matches in 11 unique commits on the current/all-ref scan; preserve fixtures and use a filter-rewrite plan only after backup and approval. |
+| VPS staging verification | REQUIRES STAGING VERIFICATION | TLS/proxy/header/firewall/network/health/worker checklist remains to be executed on an accessible staging VPS. |
+| Android build | BLOCKED | SDK 36 is installed at `/home/wolf/Android/Sdk`; dependency repositories were reachable. `:cmp-android:assembleDebug` reaches Google Services configuration but fails because the revoked `cmp-android/google-services.json` is intentionally absent. |
+
+Latest external evidence:
+
+- PostgreSQL 16: **14 passed** in a disposable database/container.
+- Redis 7: **1 passed** with `REDIS_TEST_ALLOW_INTEGRATION=true`.
+- Detekt: **PASS**, 0 findings.
+- Spotless, assemble, and fat JAR: **PASS**.
+- A fresh full suite rerun: **117 passed, 13 skipped, 2 failed**. Both failures
+  passed isolated reruns, so suite instability is not yet closed.
+- Android SDK: not configured on this machine.
+
+Phase 1 remains **PARTIAL**.
 
 The production proxy and credential-owner procedures are documented in
 `PHASE_1_SECURITY_HARDENING.md`. No Phase 2 work has started.
