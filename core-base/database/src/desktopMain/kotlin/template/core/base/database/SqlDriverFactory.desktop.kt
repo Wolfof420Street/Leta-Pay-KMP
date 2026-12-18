@@ -31,36 +31,51 @@ fun initializeAndMigrateDesktopDatabase(
 ) {
     driver.execute(null, "BEGIN IMMEDIATE", 0)
     try {
-        val currentVersion = readUserVersion(driver)
-        when {
-            currentVersion == 0L -> {
-                val existingTables = readExistingTables(driver)
-                if (existingTables.isEmpty()) {
-                    schema.create(driver)
-                    driver.execute(null, "PRAGMA user_version = ${schema.version}", 0)
-                } else {
-                    validateExistingV1Schema(driver, existingTables)
-                    if (schema.version > 1L) {
-                        schema.migrate(driver, 1L, schema.version)
-                    }
-                    driver.execute(null, "PRAGMA user_version = ${schema.version}", 0)
-                }
-            }
-            currentVersion < schema.version -> {
-                schema.migrate(driver, currentVersion, schema.version)
-                driver.execute(null, "PRAGMA user_version = ${schema.version}", 0)
-            }
-            currentVersion > schema.version -> {
-                throw IllegalStateException(
-                    "Database schema version $currentVersion is newer than supported ${schema.version}.",
-                )
-            }
-        }
+        migrateDesktopSchema(driver, schema)
         driver.execute(null, "COMMIT", 0)
     } catch (t: Throwable) {
         runCatching { driver.execute(null, "ROLLBACK", 0) }
         throw t
     }
+}
+
+private fun migrateDesktopSchema(
+    driver: SqlDriver,
+    schema: SqlSchema<QueryResult.Value<Unit>>,
+) {
+    val currentVersion = readUserVersion(driver)
+    when {
+        currentVersion == 0L -> migrateFromUnknownSchema(driver, schema)
+        currentVersion < schema.version -> migrateFromOlderSchema(driver, schema, currentVersion)
+        currentVersion > schema.version -> error(
+            "Database schema version $currentVersion is newer than supported ${schema.version}.",
+        )
+    }
+}
+
+private fun migrateFromUnknownSchema(
+    driver: SqlDriver,
+    schema: SqlSchema<QueryResult.Value<Unit>>,
+) {
+    val existingTables = readExistingTables(driver)
+    if (existingTables.isEmpty()) {
+        schema.create(driver)
+    } else {
+        validateExistingV1Schema(driver, existingTables)
+        if (schema.version > 1L) {
+            schema.migrate(driver, 1L, schema.version)
+        }
+    }
+    driver.execute(null, "PRAGMA user_version = ${schema.version}", 0)
+}
+
+private fun migrateFromOlderSchema(
+    driver: SqlDriver,
+    schema: SqlSchema<QueryResult.Value<Unit>>,
+    currentVersion: Long,
+) {
+    schema.migrate(driver, currentVersion, schema.version)
+    driver.execute(null, "PRAGMA user_version = ${schema.version}", 0)
 }
 
 private fun readUserVersion(driver: SqlDriver): Long =
@@ -106,64 +121,80 @@ private data class SqliteTableSpec(
 private fun validateExistingV1Schema(driver: SqlDriver, existingTables: Set<String>) {
     val missingTables = EXPECTED_V1_SQLITE_TABLES.keys - existingTables
     if (missingTables.isNotEmpty()) {
-        throw IllegalStateException(
+        error(
             "Desktop DB has user_version=0 with partial/unknown schema; missing tables: ${missingTables.sorted()}",
         )
     }
     val extraTables = existingTables - EXPECTED_V1_SQLITE_TABLES.keys
     if (extraTables.isNotEmpty()) {
-        throw IllegalStateException(
+        error(
             "Desktop DB has user_version=0 with unexpected tables: ${extraTables.sorted()}",
         )
     }
     EXPECTED_V1_SQLITE_TABLES.forEach { (table, spec) ->
-        val actualCols = driver.executeQuery(
-            identifier = null,
-            sql = "PRAGMA table_info($table)",
-            mapper = { cursor ->
-                val cols = mutableMapOf<String, ActualSqliteColumn>()
-                while (cursor.next().value) {
-                    val name = cursor.getString(1) ?: continue
-                    val type = cursor.getString(2).orEmpty().uppercase()
-                    val notNull = (cursor.getLong(3) ?: 0L) != 0L
-                    val pkOrder = (cursor.getLong(5) ?: 0L).toInt()
-                    cols[name] = ActualSqliteColumn(type = type, notNull = notNull, pkOrder = pkOrder)
-                }
-                QueryResult.Value(cols)
-            },
-            parameters = 0,
-        ).value
-
-        val missingCols = spec.columns.keys - actualCols.keys
-        val extraCols = actualCols.keys - spec.columns.keys
-        if (missingCols.isNotEmpty() || extraCols.isNotEmpty()) {
-            throw IllegalStateException(
-                "Desktop DB table '$table' columns mismatch: missing=${missingCols.sorted()} extra=${extraCols.sorted()}",
-            )
-        }
-        spec.columns.forEach { (colName, colSpec) ->
-            val actual = actualCols.getValue(colName)
-            if (actual.type != colSpec.type) {
-                throw IllegalStateException(
-                    "Desktop DB table '$table.$colName' type=${actual.type}, expected=${colSpec.type}",
-                )
-            }
-            if (actual.notNull != colSpec.notNull) {
-                throw IllegalStateException(
-                    "Desktop DB table '$table.$colName' notNull=${actual.notNull}, expected=${colSpec.notNull}",
-                )
-            }
-        }
-        val actualPk = actualCols.entries
-            .filter { it.value.pkOrder > 0 }
-            .sortedBy { it.value.pkOrder }
-            .map { it.key }
-        if (actualPk != spec.primaryKey) {
-            throw IllegalStateException(
-                "Desktop DB table '$table' PK=$actualPk, expected=${spec.primaryKey}",
-            )
-        }
+        val actualCols = readActualColumns(driver, table)
+        validateTableColumns(table, spec, actualCols)
+        validateTablePrimaryKey(table, spec.primaryKey, actualCols)
         validateSqliteTableIndexes(driver, table, spec.primaryKey)
+    }
+}
+
+private fun readActualColumns(driver: SqlDriver, table: String): Map<String, ActualSqliteColumn> =
+    driver.executeQuery(
+        identifier = null,
+        sql = "PRAGMA table_info($table)",
+        mapper = { cursor ->
+            val cols = mutableMapOf<String, ActualSqliteColumn>()
+            while (cursor.next().value) {
+                val name = cursor.getString(1) ?: continue
+                val type = cursor.getString(2).orEmpty().uppercase()
+                val notNull = (cursor.getLong(3) ?: 0L) != 0L
+                val pkOrder = (cursor.getLong(5) ?: 0L).toInt()
+                cols[name] = ActualSqliteColumn(type, notNull, pkOrder)
+            }
+            QueryResult.Value(cols)
+        },
+        parameters = 0,
+    ).value
+
+private fun validateTableColumns(
+    table: String,
+    spec: SqliteTableSpec,
+    actualCols: Map<String, ActualSqliteColumn>,
+) {
+    val missingCols = spec.columns.keys - actualCols.keys
+    val extraCols = actualCols.keys - spec.columns.keys
+    if (missingCols.isNotEmpty() || extraCols.isNotEmpty()) {
+        error(
+            "Desktop DB table '$table' columns mismatch: " +
+                "missing=${missingCols.sorted()} extra=${extraCols.sorted()}",
+        )
+    }
+    spec.columns.forEach { (colName, colSpec) ->
+        val actual = actualCols.getValue(colName)
+        if (actual.type != colSpec.type) {
+            error("Desktop DB table '$table.$colName' type=${actual.type}, expected=${colSpec.type}")
+        }
+        if (actual.notNull != colSpec.notNull) {
+            error(
+                "Desktop DB table '$table.$colName' notNull=${actual.notNull}, " +
+                    "expected=${colSpec.notNull}",
+            )
+        }
+    }
+}
+
+private fun validateTablePrimaryKey(
+    table: String,
+    expectedPk: List<String>,
+    actualCols: Map<String, ActualSqliteColumn>,
+) {
+    val actualPk = actualCols.entries
+        .filter { it.value.pkOrder > 0 }
+        .sortedBy { it.value.pkOrder }
+        .map { it.key }
+    if (actualPk != expectedPk) {
+        error("Desktop DB table '$table' PK=$actualPk, expected=$expectedPk")
     }
 }
 
@@ -185,24 +216,31 @@ private fun validateSqliteTableIndexes(driver: SqlDriver, table: String, expecte
 
     indexNames.forEach { (idxName, unique) ->
         if (unique && !idxName.startsWith("sqlite_autoindex_")) {
-            val cols = driver.executeQuery(
-                identifier = null,
-                sql = "PRAGMA index_info($idxName)",
-                mapper = { cursor ->
-                    val colList = mutableListOf<String>()
-                    while (cursor.next().value) {
-                        cursor.getString(2)?.let { colList += it }
-                    }
-                    QueryResult.Value(colList)
-                },
-                parameters = 0,
-            ).value
-            if (cols != expectedPk) {
-                throw IllegalStateException(
-                    "Desktop DB table '$table' has unexpected UNIQUE index '$idxName' on $cols",
-                )
-            }
+            validateUniqueIndex(driver, table, idxName, expectedPk)
         }
+    }
+}
+
+private fun validateUniqueIndex(
+    driver: SqlDriver,
+    table: String,
+    indexName: String,
+    expectedPk: List<String>,
+) {
+    val cols = driver.executeQuery(
+        identifier = null,
+        sql = "PRAGMA index_info($indexName)",
+        mapper = { cursor ->
+            val colList = mutableListOf<String>()
+            while (cursor.next().value) {
+                cursor.getString(2)?.let { colList += it }
+            }
+            QueryResult.Value(colList)
+        },
+        parameters = 0,
+    ).value
+    if (cols != expectedPk) {
+        error("Desktop DB table '$table' has unexpected UNIQUE index '$indexName' on $cols")
     }
 }
 

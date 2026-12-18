@@ -56,7 +56,11 @@ class TradeViewModel(
         }
         val chainId = state.chainId
         if (chainId == null || chainId <= 0L) {
-            _uiState.update { it.copy(errorMessage = "Select an explicit supported network before requesting a quote.") }
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Select an explicit supported network before requesting a quote.",
+                )
+            }
             return
         }
 

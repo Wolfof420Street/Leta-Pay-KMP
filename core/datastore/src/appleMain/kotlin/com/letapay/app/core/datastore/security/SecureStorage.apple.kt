@@ -142,9 +142,8 @@ private class AppleKeychainSessionStorage : SessionSecretStorage {
 
     private fun NSData.toByteArray(): ByteArray {
         val len = length.toInt()
-        if (len == 0) return ByteArray(0)
-        val bytesPtr = bytes?.reinterpret<ByteVar>() ?: return ByteArray(0)
-        return bytesPtr.readBytes(len)
+        val bytesPtr = if (len == 0) null else bytes?.reinterpret<ByteVar>()
+        return if (bytesPtr == null) ByteArray(0) else bytesPtr.readBytes(len)
     }
 
     private companion object {

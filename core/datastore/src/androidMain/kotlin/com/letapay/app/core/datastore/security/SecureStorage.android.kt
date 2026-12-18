@@ -37,18 +37,20 @@ private class AndroidSessionSecretStorage : SessionSecretStorage {
 
     override suspend fun getString(key: String): String? {
         try {
-            settings.getStringOrNull(storageKey(key))?.let { return decrypt(it) }
-
-            // One-time migration of the previous AES/GCM Settings format. The old item is
-            // removed only after the protected replacement has been written successfully.
-            val legacyCiphertext = settings.getStringOrNull(key) ?: return null
-            val value = decrypt(legacyCiphertext)
-            settings.putString(storageKey(key), encrypt(value))
-            settings.remove(key)
+            val protectedValue = settings.getStringOrNull(storageKey(key))
+            val value = protectedValue?.let(::decrypt) ?: readAndMigrateLegacyValue(key)
             return value
         } catch (_: Exception) {
             throw SecureStorageException("read")
         }
+    }
+
+    private fun readAndMigrateLegacyValue(key: String): String? {
+        val legacyCiphertext = settings.getStringOrNull(key) ?: return null
+        val value = decrypt(legacyCiphertext)
+        settings.putString(storageKey(key), encrypt(value))
+        settings.remove(key)
+        return value
     }
 
     override suspend fun remove(key: String) {

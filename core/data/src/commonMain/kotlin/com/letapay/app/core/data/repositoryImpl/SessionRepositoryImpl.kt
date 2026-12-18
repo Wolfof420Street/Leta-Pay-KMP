@@ -61,16 +61,15 @@ class SessionRepositoryImpl(
 
     private suspend fun bootstrapLocked() {
         mutableSessionState.update { it.copy(isLoading = true, errorMessage = null) }
-
         val storedSession = try {
             loadPersistedSession()
         } catch (_: SecureStorageException) {
             clearLocalAuthenticatedState()
             mutableSessionState.value = SessionState(
                 isBootstrapped = true,
-                errorMessage = "Secure session storage is unavailable. Reconnect your wallet after resolving the storage issue.",
+                errorMessage = SECURE_STORAGE_UNAVAILABLE_MESSAGE,
             )
-            return
+            null
         }
         if (storedSession == null) {
             try {
@@ -80,69 +79,19 @@ class SessionRepositoryImpl(
                 clearLocalAuthenticatedState()
                 mutableSessionState.value = SessionState(
                     isBootstrapped = true,
-                    errorMessage = "Secure session storage is unavailable. Reconnect your wallet after resolving the storage issue.",
+                    errorMessage = SECURE_STORAGE_UNAVAILABLE_MESSAGE,
                 )
             }
-            return
-        }
-
-        mutableSessionState.update {
-            it.copy(
-                session = storedSession,
-                isLoading = true,
-                errorMessage = null,
-            )
-        }
-
-        val storedRefreshToken = storedSession.refreshToken
-        if (storedRefreshToken.isNullOrBlank() && storedSession.expiresAtEpochMillis?.let {
-                it <= Clock.System.now().toEpochMilliseconds()
-            } == true
-        ) {
-            clearPersistedSession()
-            mutableSessionState.value = SessionState(isBootstrapped = true)
-            return
-        }
-        val refreshedSession = if (storedRefreshToken.isNullOrBlank()) {
-            storedSession
         } else {
-            runCatching {
-                authApi.refreshSession(
-                    refreshToken = storedRefreshToken,
-                    walletAddress = storedSession.walletAddress,
-                )
-            }.getOrElse { throwable ->
-                if (throwable.isFatalSessionError()) {
-                    clearPersistedSession()
-                    mutableSessionState.update { SessionState(isBootstrapped = true) }
-                } else {
-                    mutableSessionState.update {
-                        SessionState(
-                            isBootstrapped = true,
-                            errorMessage = throwable.toUserMessage(),
-                        )
-                    }
-                }
-                return
-            }
-        }
-
-        try {
-            persistSession(refreshedSession)
-        } catch (_: SecureStorageException) {
-            clearLocalAuthenticatedState()
-            mutableSessionState.value = SessionState(
-                isBootstrapped = true,
-                errorMessage = "Secure session storage is unavailable. Reconnect your wallet after resolving the storage issue.",
-            )
-            return
-        }
-        mutableSessionState.update {
-            it.copy(
-                isBootstrapped = true,
-                isLoading = false,
-                session = refreshedSession,
-                errorMessage = null,
+            continueBootstrapLocked(
+                storedSession,
+                SessionBootstrapContext(
+                    authApi = authApi,
+                    mutableSessionState = mutableSessionState,
+                    persistSession = ::persistSession,
+                    clearPersistedSession = ::clearPersistedSession,
+                    clearLocalAuthenticatedState = ::clearLocalAuthenticatedState,
+                ),
             )
         }
     }
@@ -219,7 +168,7 @@ class SessionRepositoryImpl(
                 clearLocalAuthenticatedState()
                 mutableSessionState.value = SessionState(
                     isBootstrapped = true,
-                    errorMessage = "Secure session storage is unavailable. Reconnect your wallet after resolving the storage issue.",
+                    errorMessage = SECURE_STORAGE_UNAVAILABLE_MESSAGE,
                 )
             }
         }.onFailure { throwable ->
@@ -241,72 +190,15 @@ class SessionRepositoryImpl(
     }
 
     private suspend fun refreshSessionLocked() {
-        val refreshToken = try {
-            sessionState.value.session?.refreshToken ?: secureStorage.getString(REFRESH_TOKEN_KEY)
-        } catch (_: SecureStorageException) {
-            clearLocalAuthenticatedState()
-            mutableSessionState.value = SessionState(
-                isBootstrapped = true,
-                errorMessage = "Secure session storage is unavailable. Reconnect your wallet after resolving the storage issue.",
-            )
-            return
-        }
-
-        if (refreshToken.isNullOrBlank()) {
-            mutableSessionState.update {
-                it.copy(errorMessage = "No refresh token is available for this session.")
-            }
-            return
-        }
-
-        mutableSessionState.update { it.copy(isLoading = true, errorMessage = null) }
-
-        runCatching {
-            authApi.refreshSession(
-                refreshToken = refreshToken,
-                walletAddress = sessionState.value.session?.walletAddress ?: run {
-                    mutableSessionState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = "No wallet address is available for this session.",
-                        )
-                    }
-                    return
-                },
-            )
-        }.onSuccess { session ->
-            try {
-                persistSession(session)
-                mutableSessionState.update {
-                    it.copy(
-                        isBootstrapped = true,
-                        isLoading = false,
-                        session = session,
-                        errorMessage = null,
-                    )
-                }
-            } catch (_: SecureStorageException) {
-                runCatching { clearPersistedSession() }
-                clearLocalAuthenticatedState()
-                mutableSessionState.value = SessionState(
-                    isBootstrapped = true,
-                    errorMessage = "Secure session storage is unavailable. Reconnect your wallet after resolving the storage issue.",
-                )
-            }
-        }.onFailure { throwable ->
-            if (throwable.isFatalSessionError()) {
-                clearPersistedSession()
-                mutableSessionState.update { SessionState(isBootstrapped = true) }
-            } else {
-                clearLocalAuthenticatedState()
-                mutableSessionState.update {
-                    SessionState(
-                        isBootstrapped = true,
-                        errorMessage = throwable.toUserMessage(),
-                    )
-                }
-            }
-        }
+        SessionRefreshCoordinator(
+            authApi = authApi,
+            secureStorage = secureStorage,
+            mutableSessionState = mutableSessionState,
+            sessionState = sessionState,
+            persistSession = ::persistSession,
+            clearPersistedSession = ::clearPersistedSession,
+            clearLocalAuthenticatedState = ::clearLocalAuthenticatedState,
+        ).refresh()
     }
 
     override suspend fun clearError() {
@@ -336,7 +228,7 @@ class SessionRepositoryImpl(
             clearLocalAuthenticatedState()
             mutableSessionState.value = SessionState(
                 isBootstrapped = true,
-                errorMessage = "The session was disconnected, but secure storage could not be cleared. Restart the app only after resolving the storage issue.",
+                errorMessage = SECURE_STORAGE_CLEAR_ERROR_MESSAGE,
             )
         }
     }
@@ -380,33 +272,12 @@ class SessionRepositoryImpl(
         } else {
             secureStorage.remove(REFRESH_TOKEN_KEY)
         }
-
-        val firebaseToken = session.firebaseToken
-        if (!firebaseToken.isNullOrBlank()) {
-            secureStorage.putString(FIREBASE_TOKEN_KEY, firebaseToken)
-        } else {
-            secureStorage.remove(FIREBASE_TOKEN_KEY)
-        }
-
-        session.displayName?.let {
-            secureStorage.putString(DISPLAY_NAME_KEY, it)
-        } ?: secureStorage.remove(DISPLAY_NAME_KEY)
-
-        session.avatarUrl?.let {
-            secureStorage.putString(AVATAR_URL_KEY, it)
-        } ?: secureStorage.remove(AVATAR_URL_KEY)
-
-        session.createdAtEpochMillis?.let {
-            secureStorage.putString(CREATED_AT_KEY, it.toString())
-        } ?: secureStorage.remove(CREATED_AT_KEY)
-
-        session.lastActiveAtEpochMillis?.let {
-            secureStorage.putString(LAST_ACTIVE_AT_KEY, it.toString())
-        } ?: secureStorage.remove(LAST_ACTIVE_AT_KEY)
-
-        session.expiresAtEpochMillis?.let {
-            secureStorage.putString(EXPIRES_AT_KEY, it.toString())
-        } ?: secureStorage.remove(EXPIRES_AT_KEY)
+        persistOptionalString(secureStorage, FIREBASE_TOKEN_KEY, session.firebaseToken)
+        persistOptionalString(secureStorage, DISPLAY_NAME_KEY, session.displayName)
+        persistOptionalString(secureStorage, AVATAR_URL_KEY, session.avatarUrl)
+        persistOptionalLong(secureStorage, CREATED_AT_KEY, session.createdAtEpochMillis)
+        persistOptionalLong(secureStorage, LAST_ACTIVE_AT_KEY, session.lastActiveAtEpochMillis)
+        persistOptionalLong(secureStorage, EXPIRES_AT_KEY, session.expiresAtEpochMillis)
 
         userPreferencesRepository.setActiveUserId(session.userId)
         userPreferencesRepository.setIsAuthenticated(true)
@@ -442,7 +313,6 @@ class SessionRepositoryImpl(
 
     private companion object {
         const val SESSION_TOKEN_KEY = "session_token"
-        const val REFRESH_TOKEN_KEY = "refresh_token"
         const val WALLET_ADDRESS_KEY = "wallet_address"
         const val USER_ID_KEY = "wallet_user_id"
         const val FIREBASE_TOKEN_KEY = "wallet_firebase_token"
@@ -463,6 +333,218 @@ class SessionRepositoryImpl(
             LAST_ACTIVE_AT_KEY,
             EXPIRES_AT_KEY,
         )
+    }
+}
+
+private const val SECURE_STORAGE_UNAVAILABLE_MESSAGE =
+    "Secure session storage is unavailable. Reconnect your wallet after resolving the storage issue."
+private const val SECURE_STORAGE_CLEAR_ERROR_MESSAGE =
+    "The session was disconnected, but secure storage could not be cleared. " +
+        "Restart the app only after resolving the storage issue."
+private const val REFRESH_TOKEN_KEY = "refresh_token"
+
+private data class SessionBootstrapContext(
+    val authApi: AuthApi,
+    val mutableSessionState: MutableStateFlow<SessionState>,
+    val persistSession: suspend (WalletSession) -> Unit,
+    val clearPersistedSession: suspend () -> Unit,
+    val clearLocalAuthenticatedState: suspend () -> Unit,
+)
+
+private suspend fun continueBootstrapLocked(
+    storedSession: WalletSession,
+    context: SessionBootstrapContext,
+) {
+    context.mutableSessionState.update {
+        it.copy(session = storedSession, isLoading = true, errorMessage = null)
+    }
+    val expired = storedSession.refreshToken.isNullOrBlank() &&
+        storedSession.expiresAtEpochMillis?.let {
+            it <= Clock.System.now().toEpochMilliseconds()
+        } == true
+    if (expired) {
+        context.clearPersistedSession()
+        context.mutableSessionState.value = SessionState(isBootstrapped = true)
+    } else {
+        val refreshedSession = refreshBootstrapSession(
+            storedSession,
+            context,
+        )
+        if (refreshedSession != null) {
+            persistBootstrapSession(
+                refreshedSession,
+                context,
+            )
+        }
+    }
+}
+
+private suspend fun refreshBootstrapSession(
+    storedSession: WalletSession,
+    context: SessionBootstrapContext,
+): WalletSession? =
+    if (storedSession.refreshToken.isNullOrBlank()) {
+        storedSession
+    } else {
+        runCatching {
+            context.authApi.refreshSession(
+                refreshToken = storedSession.refreshToken,
+                walletAddress = storedSession.walletAddress,
+            )
+        }.getOrElse { throwable ->
+            if (throwable.isFatalSessionError()) {
+                context.clearPersistedSession()
+                context.mutableSessionState.update { SessionState(isBootstrapped = true) }
+            } else {
+                context.mutableSessionState.update {
+                    SessionState(
+                        isBootstrapped = true,
+                        errorMessage = throwable.toUserMessage(),
+                    )
+                }
+            }
+            null
+        }
+    }
+
+private suspend fun persistBootstrapSession(
+    refreshedSession: WalletSession,
+    context: SessionBootstrapContext,
+) {
+    try {
+        context.persistSession(refreshedSession)
+        context.mutableSessionState.update {
+            it.copy(
+                isBootstrapped = true,
+                isLoading = false,
+                session = refreshedSession,
+                errorMessage = null,
+            )
+        }
+    } catch (_: SecureStorageException) {
+        context.clearLocalAuthenticatedState()
+        context.mutableSessionState.value = SessionState(
+            isBootstrapped = true,
+            errorMessage = SECURE_STORAGE_UNAVAILABLE_MESSAGE,
+        )
+    }
+}
+
+private class SessionRefreshCoordinator(
+    private val authApi: AuthApi,
+    private val secureStorage: SessionSecretStorage,
+    private val mutableSessionState: MutableStateFlow<SessionState>,
+    private val sessionState: StateFlow<SessionState>,
+    private val persistSession: suspend (WalletSession) -> Unit,
+    private val clearPersistedSession: suspend () -> Unit,
+    private val clearLocalAuthenticatedState: suspend () -> Unit,
+) {
+    suspend fun refresh() {
+        val refreshToken = readRefreshToken()
+        if (refreshToken.isNullOrBlank()) {
+            mutableSessionState.update {
+                it.copy(errorMessage = "No refresh token is available for this session.")
+            }
+        } else {
+            refreshWithAvailableWallet(refreshToken)
+        }
+    }
+
+    private suspend fun readRefreshToken(): String? =
+        try {
+            sessionState.value.session?.refreshToken ?: secureStorage.getString(REFRESH_TOKEN_KEY)
+        } catch (_: SecureStorageException) {
+            clearLocalAuthenticatedState()
+            mutableSessionState.value = SessionState(
+                isBootstrapped = true,
+                errorMessage = SECURE_STORAGE_UNAVAILABLE_MESSAGE,
+            )
+            null
+        }
+
+    private suspend fun refreshWithAvailableWallet(refreshToken: String) {
+        mutableSessionState.update { it.copy(isLoading = true, errorMessage = null) }
+        val walletAddress = sessionState.value.session?.walletAddress
+        if (walletAddress == null) {
+            mutableSessionState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = "No wallet address is available for this session.",
+                )
+            }
+        } else {
+            refreshWithWallet(refreshToken, walletAddress)
+        }
+    }
+
+    private suspend fun refreshWithWallet(refreshToken: String, walletAddress: WalletAddress) {
+        runCatching {
+            authApi.refreshSession(refreshToken = refreshToken, walletAddress = walletAddress)
+        }.onSuccess { session ->
+            persistRefreshedSession(session)
+        }.onFailure { throwable ->
+            handleRefreshFailure(throwable)
+        }
+    }
+
+    private suspend fun persistRefreshedSession(session: WalletSession) {
+        try {
+            persistSession(session)
+            mutableSessionState.update {
+                it.copy(
+                    isBootstrapped = true,
+                    isLoading = false,
+                    session = session,
+                    errorMessage = null,
+                )
+            }
+        } catch (_: SecureStorageException) {
+            runCatching { clearPersistedSession() }
+            clearLocalAuthenticatedState()
+            mutableSessionState.value = SessionState(
+                isBootstrapped = true,
+                errorMessage = SECURE_STORAGE_UNAVAILABLE_MESSAGE,
+            )
+        }
+    }
+
+    private suspend fun handleRefreshFailure(throwable: Throwable) {
+        if (throwable.isFatalSessionError()) {
+            clearPersistedSession()
+            mutableSessionState.update { SessionState(isBootstrapped = true) }
+        } else {
+            clearLocalAuthenticatedState()
+            mutableSessionState.update {
+                SessionState(
+                    isBootstrapped = true,
+                    errorMessage = throwable.toUserMessage(),
+                )
+            }
+        }
+    }
+}
+
+private suspend fun persistOptionalString(
+    secureStorage: SessionSecretStorage,
+    key: String,
+    value: String?,
+) {
+    if (value.isNullOrBlank()) {
+        secureStorage.remove(key)
+    } else {
+        secureStorage.putString(key, value)
+    }
+}
+
+private suspend fun persistOptionalLong(
+    secureStorage: SessionSecretStorage,
+    key: String,
+    value: Long?,
+) {
+    if (value == null) {
+        secureStorage.remove(key)
+    } else {
+        secureStorage.putString(key, value.toString())
     }
 }
 
