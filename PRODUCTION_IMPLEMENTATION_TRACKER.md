@@ -34,7 +34,7 @@ register's corresponding CBR-IDs where they differ.
 | Full backend suite stability | BLOCKED | Fresh rerun: 132 tests, 117 passed, 13 skipped, 2 failed. Both failed tests passed isolated reruns; a clean repeatable full rerun is required. |
 | PostgreSQL 16 integration | VERIFIED | Disposable PostgreSQL 16: 14/14 migration tests passed, 0 skipped/failures; container and database removed. |
 | Redis integration | VERIFIED | Disposable Redis 7: 1/1 guarded integration test passed with integration opt-in; container removed. |
-| Git history credential cleanup | REQUIRES OWNER APPROVAL | Independent redacted scans found 85 matches in 11 unique commits on the current/all-ref scan; preserve fixtures and use a filter-rewrite plan only after backup and approval. |
+| Git history credential cleanup | REQUIRES OWNER APPROVAL | Owner approved. The backup was created, credential-bearing paths were removed locally, and the post-cleanup rescan retained only 13 test/documentation/parser-marker matches. Force-push is pending because GitHub credentials are unavailable in this session. |
 | VPS staging verification | REQUIRES STAGING VERIFICATION | TLS/proxy/header/firewall/network/health/worker checklist remains to be executed on an accessible staging VPS. |
 | Android build | BLOCKED | SDK 36 is installed at `/home/wolf/Android/Sdk`; dependency repositories were reachable. `:cmp-android:assembleDebug` reaches Google Services configuration but fails because the revoked `cmp-android/google-services.json` is intentionally absent. |
 

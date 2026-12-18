@@ -335,7 +335,9 @@ Safe cleanup prerequisites:
    preserving test fixtures and documentation examples.
 6. Re-run Gitleaks across all cleaned refs before force-publishing.
 7. Create a PR or reviewed migration procedure for the rewritten branch before
-   force-push. No force-push has been performed.
+   force-push. Owner approval was received, and the rewrite was completed
+   locally. No force-push has been performed because GitHub credentials are
+   unavailable in this session.
 8. Collaborators must discard or re-clone local clones, stash and preserve
    legitimate local changes, delete/recreate feature branches, and rebase or
    re-create any open PR branches onto the rewritten tips.
