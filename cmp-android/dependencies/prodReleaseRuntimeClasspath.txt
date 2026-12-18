@@ -20,6 +20,7 @@
 :feature:agent
 :feature:auth
 :feature:chat
+:feature:profile
 :feature:trade
 :feature:wallet
 :feature:yield
